@@ -2,7 +2,6 @@
 // Window_Creation :: #import "Window_Creation";
 // Sound_Player :: #import "Sound_Player";
 Input :: #import "Input";
-// Simp :: #import "Simp";
 #scope_export
 
 Performance_Graph :: struct {

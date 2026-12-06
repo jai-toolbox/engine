@@ -2,7 +2,7 @@
 Window_Creation :: #import "Window_Creation";
 Sound_Player :: #import "Sound_Player";
 Input :: #import "Input";
-Simp :: #import "Simp";
+GL_Window :: #import "tbx/opengl/window_creation";
 
 #if OS == .MACOS {
     Mac_AppKit :: #import "Objective_C/AppKit";
@@ -76,8 +76,9 @@ init :: (using wp: *Windowed_Program) {
     init(*lp);
     init_assets_for_build_type();
 
-    window = Window_Creation.create_window(window_width, window_height, window_name);
-    Simp.set_render_target(window);
+    window = GL_Window.create_opengl_window(window_width, window_height, window_name);
+    if !window exit(1);
+    _, _, window_width, window_height = Window_Creation.get_dimensions(window, false);
 
     init(*absolute_position_color_alpha_renderer);
 
@@ -143,7 +144,10 @@ deinit :: (using wp: *Windowed_Program) {
         deinit(*ui_font);
     }
 
+    deinit(*absolute_position_color_alpha_renderer);
     deinit_assets();
+    GL_Window.destroy_opengl_window(window);
+    window = Window_Creation.WT.INVALID_WINDOW;
 }
 
 sleep_to_maintain_max_fps :: (using wp: *Windowed_Program) {
@@ -219,6 +223,7 @@ set_aspect_ratio_uniform :: (using wp : *Windowed_Program) {
 }
 
 per_frame_update :: (using wp: *Windowed_Program) {
+    if !GL_Window.make_window_current(window) { end_program = true; return; }
     per_frame_update(*lp);
 
     // reset per-frame UI input accumulators
@@ -341,17 +346,10 @@ per_frame_update :: (using wp: *Windowed_Program) {
         }
     }
 
-    for Input.get_window_resizes() {
-        // this resizes the viewport and does other stuff, I'm keeping this because 
-        // im not sure about the other stuff and if I need to keep doing it
-        Simp.update_window(it.window);
-        if it.window == window {
-            resolution_has_changed := (it.width != window_width) || (it.height != window_height);
-            if (resolution_has_changed) {
-                window_width  = it.width;
-                window_height = it.height;
-            }
-        }
+    for resize: Input.get_window_resizes() if resize.window == window {
+        // Read backing pixels, including a display scale change on macOS.
+        _, _, window_width, window_height = Window_Creation.get_dimensions(window, false);
+        break;
     }
 
     set_aspect_ratio_uniform(wp);
@@ -377,8 +375,16 @@ ui_end :: (using wp: *Windowed_Program) {
     render_ui_draw_data_with_opengl(*ui_renderer, *ui_context);
 }
 
+begin_window_render :: (using wp: *Windowed_Program) -> bool {
+    ok, w, h := GL_Window.begin_window_frame(window);
+    if !ok return false;
+    window_width = w;
+    window_height = h;
+    return w > 0 && h > 0;
+}
+
 present :: (using wp: *Windowed_Program) {
-    Simp.swap_buffers(window, false);
+    GL_Window.present_window(window);
 }
 
 set_fullscreen :: (using wp: *Windowed_Program, enabled : bool) {

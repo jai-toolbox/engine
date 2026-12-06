@@ -38,7 +38,6 @@ main :: () {
 #scope_file
 Window_Creation :: #import "Window_Creation";
 Input          :: #import "Input";
-Simp           :: #import "Simp";
 #scope_export
 
 Windowed_Program_2D :: struct {
@@ -72,11 +71,10 @@ init :: (using,except(window_name) wp2 : *Windowed_Program_2D, window_name : str
 
 deinit :: (wp2 : *Windowed_Program_2D) {
     log("windowed program 2d deinit called");
-    deinit(*wp2.wmp);
-    deinit(*wp2.camera_per_object_transform_color_renderer);
-
-    for * wp2.renderables deinit(it); 
+    for *renderable: wp2.renderables deinit(renderable);
     array_free(wp2.renderables);
+    deinit(*wp2.camera_per_object_transform_color_renderer);
+    deinit(*wp2.wmp);
 }
 
 // must be called per frame.
@@ -104,7 +102,7 @@ per_frame_update :: (using wp2 : *Windowed_Program_2D) {
     }
 
     // set orthographic projection uniforms on the renderer
-    gl_set_active_shader_program(camera_per_object_transform_color_renderer.shader_program_gl_handle);
+    gl_bind_shader_program(camera_per_object_transform_color_renderer.shader_program_gl_handle);
 
     world_to_camera := Matrix4_Identity;
     set_world_to_camera_uniform(*camera_per_object_transform_color_renderer, world_to_camera);
@@ -192,10 +190,10 @@ update_2d_camera :: (using wp2 : *Windowed_Program_2D, vw: s32, vh: s32) {
 }
 
 render_scene :: (using wp2 : *Windowed_Program_2D) {
+    if !begin_window_render(*wp2.wmp) return;
     for renderables queue_render(*wp2.camera_per_object_transform_color_renderer, it.object_index);
-
-    Simp.update_window(wp2.window);
-    Simp.clear_render_target(.15, .08, .08, 1);
+    gl_set_color_buffer_clear_value(.15, .08, .08, 1);
+    gl_clear_color_buffer();
 
     ui_begin(*wp2.wmp);
 
@@ -215,5 +213,5 @@ render_scene :: (using wp2 : *Windowed_Program_2D) {
     ui_end(*wp2.wmp);
     drain_ui_audio_events(*wp2.wmp);
 
-    Simp.swap_buffers(wp2.window, false);
+    present(*wp2.wmp);
 }

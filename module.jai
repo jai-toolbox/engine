@@ -15,11 +15,11 @@ Eventually you'll want to to do something that doesn't exist in the castle, and 
 #scope_file
 // Window_Creation :: #import "Window_Creation";
 // Sound_Player :: #import "Sound_Player";
-// Simp :: #import "Simp";
 // Input :: #import "Input";
 Network :: #import "tbx/network";
 #scope_export
 
+#import "tbx/input";
 #import "tbx/configuration";
 #import "tbx/rectangle";
 #import "tbx/movement";
@@ -40,7 +40,6 @@ Network :: #import "tbx/network";
 #import "File_Utilities";
 
 // ordering matters.
-#load "input.jai";
 #load "looping_program.jai";
 #load "crosshair_editor_model.jai";
 #load "crosshair_library.jai";

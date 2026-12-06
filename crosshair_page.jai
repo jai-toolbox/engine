@@ -100,7 +100,7 @@ open_engine_crosshair_page_file :: (page: *Engine_Crosshair_Page, file: *Crossha
 apply_engine_crosshair_page_action :: (page: *Engine_Crosshair_Page, file: *Crosshair_File_State,
                                        settings: *Crosshair_Settings, config_path: string) -> Engine_Crosshair_Page_Result {
     result: Engine_Crosshair_Page_Result;
-    if page.pending_action == {
+    if #complete page.pending_action == {
         case .NEW;
             begin_new_engine_crosshair_editor(*page.crosshair_editor, settings.color);
             engine_crosshair_page_mark_clean(page);
@@ -120,6 +120,7 @@ apply_engine_crosshair_page_action :: (page: *Engine_Crosshair_Page, file: *Cros
             result.back = true;
             deinit_engine_crosshair_editor(*page.crosshair_editor);
             page.initialized = false;
+        case .NONE;
     }
     clear_engine_crosshair_page_action(page);
     return result;

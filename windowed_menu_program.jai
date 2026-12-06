@@ -1,6 +1,5 @@
 #scope_file
 Input :: #import "Input";
-Simp :: #import "Simp";
 Sound_Player :: #import "Sound_Player";
 
 // this is just a sample thing, you'll make your own probably.
@@ -654,7 +653,7 @@ render_menus :: (using wp : *Windowed_Menu_Program) {
         draw_overlay_background(0.75);
     }
 
-    if current_menu == {
+    if #complete current_menu == {
         case .MAIN;
             render_main_menu(wp);
         case .IN_GAME;
@@ -671,6 +670,7 @@ render_menus :: (using wp : *Windowed_Menu_Program) {
             render_crosshair_settings(wp);
         case .SOUND_SETTINGS;
             render_sound_settings(wp);
+        case .NONE; return;
     }
 }
 
