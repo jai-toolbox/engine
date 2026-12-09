@@ -1,10 +1,11 @@
-// Smallest complete example: the older per-object-transform RGB renderer.
+// Renders per-vertex RGB colors with an independent transform for each object.
 Windowed_Program_3D_Color :: struct {
     using #as base_3d: Windowed_Program_3D_Base;
 
     renderer: Camera_Per_Object_Transform_Color_Renderer;
-    renderables: [..] Camera_Per_Object_Transform_Color_Renderable;
-    clear_color: Windowed_Program_3D_Example_Clear_Color;
+    objects: [..] Pickable_Renderable(Camera_Per_Object_Transform_Color_Renderable);
+    next_object_id: Object_Id = 1;
+    clear_color: Windowed_Program_3D_Clear_Color;
 }
 
 init :: (using program: *Windowed_Program_3D_Color) {
@@ -13,8 +14,8 @@ init :: (using program: *Windowed_Program_3D_Color) {
 }
 
 deinit :: (using program: *Windowed_Program_3D_Color) {
-    for *renderable: renderables deinit(renderable, *renderer);
-    array_free(renderables);
+    for *object: objects deinit(*object.renderable, *renderer);
+    array_free(objects);
     deinit(*renderer);
     deinit(*base_3d);
 }
@@ -23,58 +24,47 @@ add_renderable :: (
     using program: *Windowed_Program_3D_Color,
     geometry: $T/interface Camera_Per_Object_Transform_Color_Geometry,
     local_to_world: Matrix4 = Matrix4_Identity,
-    editor_permissions: Windowed_Program_3D_Editor_Permissions = .ALL,
-) -> *Camera_Per_Object_Transform_Color_Renderable {
-    renderable := array_add(*renderables);
-    assign_geometry_copy(renderable, geometry);
-    if !buffer_object(*renderer, renderable) {
-        deinit(renderable);
-        array_resize(*renderables, renderables.count - 1);
-        return null;
+    interaction_perms: Object_Interaction_Perms = .ALL,
+) -> (renderable_pointer: *Camera_Per_Object_Transform_Color_Renderable, object_id: Object_Id) {
+    if !next_object_id return null, 0;
+    renderable: Camera_Per_Object_Transform_Color_Renderable;
+    if !buffer_renderable_geometry(*renderer, *renderable, geometry, local_to_world) {
+        deinit(*renderable);
+        return null, 0;
     }
-    set_local_to_world_matrix(*renderer, renderable.*, local_to_world);
-    if add_pickable(*picker, geometry, local_to_world, editor_permissions) == WINDOWED_PROGRAM_3D_NO_OBJECT_ID {
-        deinit(renderable, *renderer);
-        array_resize(*renderables, renderables.count - 1);
-        return null;
+    pick_id := add_pickable(*picker, geometry, local_to_world, interaction_perms);
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID {
+        deinit(*renderable, *renderer);
+        return null, 0;
     }
-    return renderable;
-}
-
-set_renderable_transform :: (
-    using program: *Windowed_Program_3D_Color,
-    object_id: u32,
-    local_to_world: Matrix4,
-) -> bool {
-    if object_id == 0 || object_id > cast(u32) renderables.count return false;
-    set_local_to_world_matrix(*renderer, renderables[cast(int) object_id - 1], local_to_world);
-    return set_pickable_transform(*picker, object_id, local_to_world);
+    object := register_pickable_renderable(program, renderable, pick_id, local_to_world);
+    return *object.renderable, object.object_id;
 }
 
 get_selected_renderable :: (using program: *Windowed_Program_3D_Color) -> *Camera_Per_Object_Transform_Color_Renderable {
-    index := get_selected_renderable_index(*base_3d);
-    if index < 0 || index >= renderables.count return null;
-    return *renderables[index];
+    object := find_pickable_renderable_by_pick_id(objects, selected_pick_id);
+    if !object return null;
+    return *object.renderable;
 }
 
 per_frame_update :: (using program: *Windowed_Program_3D_Color) {
     per_frame_update(*base_3d);
     apply_editor_transform(program, *base_3d);
-    gl_set_active_shader_program(renderer.shader_program_gl_handle);
-    set_world_to_camera_uniform(*renderer, world_to_camera);
-    set_camera_to_clip_uniform(*renderer, camera_to_clip);
-    gl_clear_active_shader_program();
+    gl_bind_shader_program(renderer.shader_program_gl_handle);
+    set_uniform(*renderer, renderer.uniform_locations.world_to_camera, world_to_camera);
+    set_uniform(*renderer, renderer.uniform_locations.camera_to_clip, camera_to_clip);
+    gl_unbind_shader_program();
 }
 
 render_scene :: (using program: *Windowed_Program_3D_Color) {
-    begin_example_render(*base_3d, clear_color);
-    for renderable: renderables queue_render(*renderer, renderable);
+    if !begin_3d_window_render(*base_3d, clear_color) return;
+    for object: objects queue_render(*renderer, object.renderable);
     begin_geometry_render(*base_3d);
     render(*renderer);
     end_geometry_render(*base_3d);
-    end_example_render(*base_3d);
+    end_3d_window_render(*base_3d);
 }
 
 run :: (using program: *Windowed_Program_3D_Color) {
-    while !end_program run_example_frame(program, *base_3d);
+    while !end_program run_3d_window_frame(program, *base_3d);
 }
