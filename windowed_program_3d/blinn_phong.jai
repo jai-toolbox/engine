@@ -18,9 +18,9 @@ Windowed_Program_3D_Blinn_Phong :: struct {
 init :: (using program: *Windowed_Program_3D_Blinn_Phong) {
     init(*base_3d);
     if !init(*renderer) return;
-    set_uniform(*renderer, renderer.uniform_locations.ambient, ambient);
-    set_uniform(*renderer, renderer.uniform_locations.specular_strength, specular_strength);
-    set_uniform(*renderer, renderer.uniform_locations.fallback_light_direction, normalize(light_direction));
+    set_uniform(*renderer, renderer.uniform_bindings.ambient, ambient);
+    set_uniform(*renderer, renderer.uniform_bindings.specular_strength, specular_strength);
+    set_uniform(*renderer, renderer.uniform_bindings.fallback_light_direction, normalize(light_direction));
     uploaded_ambient = ambient;
     uploaded_specular_strength = specular_strength;
     uploaded_light_direction = light_direction;
@@ -68,24 +68,24 @@ per_frame_update :: (using program: *Windowed_Program_3D_Blinn_Phong) {
 render_scene :: (using program: *Windowed_Program_3D_Blinn_Phong) {
     if !begin_3d_window_render(*base_3d, clear_color) return;
     gl_bind_shader_program(renderer.shader_program_gl_handle);
-    set_uniform(*renderer, renderer.uniform_locations.world_to_camera, world_to_camera);
-    set_uniform(*renderer, renderer.uniform_locations.camera_to_clip, camera_to_clip);
-    set_uniform(*renderer, renderer.uniform_locations.camera_position, camera.position);
+    set_uniform(*renderer, renderer.uniform_bindings.world_to_camera, world_to_camera);
+    set_uniform(*renderer, renderer.uniform_bindings.camera_to_clip, camera_to_clip);
+    set_uniform(*renderer, renderer.uniform_bindings.camera_position, camera.position);
     if ambient != uploaded_ambient {
-        set_uniform(*renderer, renderer.uniform_locations.ambient, ambient);
+        set_uniform(*renderer, renderer.uniform_bindings.ambient, ambient);
         uploaded_ambient = ambient;
     }
     if specular_strength != uploaded_specular_strength {
-        set_uniform(*renderer, renderer.uniform_locations.specular_strength, specular_strength);
+        set_uniform(*renderer, renderer.uniform_bindings.specular_strength, specular_strength);
         uploaded_specular_strength = specular_strength;
     }
     if light_direction != uploaded_light_direction {
-        set_uniform(*renderer, renderer.uniform_locations.fallback_light_direction, normalize(light_direction));
+        set_uniform(*renderer, renderer.uniform_bindings.fallback_light_direction, normalize(light_direction));
         uploaded_light_direction = light_direction;
     }
-    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_locations.packed_material_textures.textures, material_textures.packed_texture_array);
-    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_locations.packed_material_textures.bounding_boxes, material_textures.packed_texture_bounds);
-    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_locations.packed_material_textures.materials, material_textures.material_table);
+    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_bindings.packed_material_textures.textures, material_textures.packed_texture_array);
+    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_bindings.packed_material_textures.bounding_boxes, material_textures.packed_texture_bounds);
+    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_bindings.packed_material_textures.materials, material_textures.material_table);
     gl_unbind_shader_program();
     for object: objects queue_render(*renderer, object.renderable);
     begin_geometry_render(*base_3d);
