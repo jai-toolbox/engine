@@ -12,7 +12,7 @@ Windowed_Program_3D_Blinn_Phong :: struct {
     light_direction: Vector3 = .{0.35, 0.80, 0.45};
     uploaded_ambient, uploaded_specular_strength: float32;
     uploaded_light_direction: Vector3;
-    clear_color: Windowed_Program_3D_Clear_Color;
+    clear_color: RGBA_Color = .{0.04, 0.04, 0.05, 1.0};
 }
 
 init :: (using program: *Windowed_Program_3D_Blinn_Phong) {

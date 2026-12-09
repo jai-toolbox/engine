@@ -5,7 +5,7 @@ Windowed_Program_3D_Color :: struct {
     renderer: Camera_Per_Object_Transform_Color_Renderer;
     objects: [..] Pickable_Renderable(Camera_Per_Object_Transform_Color_Renderable);
     next_object_id: Object_Id = 1;
-    clear_color: Windowed_Program_3D_Clear_Color;
+    clear_color: RGBA_Color = .{0.04, 0.04, 0.05, 1.0};
 }
 
 init :: (using program: *Windowed_Program_3D_Color) {
