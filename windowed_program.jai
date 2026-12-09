@@ -218,7 +218,7 @@ get_window_dimensions_vector :: (using wp : *Windowed_Program) -> Vector2 {
 
 set_aspect_ratio_uniform :: (using wp : *Windowed_Program) {
     set_active_program(absolute_position_color_alpha_renderer);
-    set_aspect_ratio_uniform(*absolute_position_color_alpha_renderer, get_window_dimensions_vector(wp));
+    set_uniform(*absolute_position_color_alpha_renderer, absolute_position_color_alpha_renderer.uniform_locations.aspect_ratio, get_window_dimensions_vector(wp));
     clear_active_program();
 }
 

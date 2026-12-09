@@ -105,8 +105,8 @@ per_frame_update :: (using wp2 : *Windowed_Program_2D) {
     gl_bind_shader_program(camera_per_object_transform_color_renderer.shader_program_gl_handle);
 
     world_to_camera := Matrix4_Identity;
-    set_world_to_camera_uniform(*camera_per_object_transform_color_renderer, world_to_camera);
-    set_camera_to_clip_uniform(*camera_per_object_transform_color_renderer, get_ortho_matrix(wp2, vw, vh));
+    set_uniform(*camera_per_object_transform_color_renderer, camera_per_object_transform_color_renderer.uniform_locations.world_to_camera, world_to_camera);
+    set_uniform(*camera_per_object_transform_color_renderer, camera_per_object_transform_color_renderer.uniform_locations.camera_to_clip, get_ortho_matrix(wp2, vw, vh));
 }
 
 // Computes and returns the orthographic projection matrix for the current
@@ -197,9 +197,10 @@ render_scene :: (using wp2 : *Windowed_Program_2D) {
 
     ui_begin(*wp2.wmp);
 
-    glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    gl_enable_depth_writes();
+    gl_discard_fragments_that_fail_depth_test();
+    gl_clear_depth_buffer();
+    
     render(*wp2.camera_per_object_transform_color_renderer);
 
     if wp2.current_menu == .NONE {
