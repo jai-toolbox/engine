@@ -259,27 +259,22 @@ render_crosshair :: (
                                                 monitor);
     defer deinit(*rendered);
 
-    depth_test_was_enabled := glIsEnabled(GL_DEPTH_TEST);
-    cull_was_enabled := glIsEnabled(GL_CULL_FACE);
-    depth_write_was_enabled: GLboolean;
-    glGetBooleanv(GL_DEPTH_WRITEMASK, *depth_write_was_enabled);
+    changes:=gl_start_state_recording();
+    defer gl_restore_state_changes(changes);
 
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_CULL_FACE);
-    glDepthMask(GL_FALSE);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    gl_keep_fragments_that_fail_depth_test();
+    // Imported OBJ triangles preserve their source winding; because users can create this
+    // we make no assumption on the winding order and therefore disable the culling.
+    gl_disable_face_culling();
+    gl_enable_depth_writes();
+    gl_enable_blending();
+    gl_set_blend_equation_factors(.SRC_ALPHA, .ONE_MINUS_SRC_ALPHA);
 
     set_active_program(wp.absolute_position_color_alpha_renderer);
     // OBJ positions are converted to framebuffer NDC, so no additional
     // aspect-ratio correction belongs in the shader.
-    set_aspect_ratio_uniform(*wp.absolute_position_color_alpha_renderer, .{1.0, 1.0});
+    set_uniform(*wp.absolute_position_color_alpha_renderer, wp.absolute_position_color_alpha_renderer.uniform_locations.aspect_ratio, .{1.0, 1.0});
     immediate_render(*wp.absolute_position_color_alpha_renderer, rendered);
     clear_active_program();
 
-    if depth_test_was_enabled glEnable(GL_DEPTH_TEST);
-    else glDisable(GL_DEPTH_TEST);
-    glDepthMask(depth_write_was_enabled);
-    if cull_was_enabled glEnable(GL_CULL_FACE);
-    else glDisable(GL_CULL_FACE);
 }
