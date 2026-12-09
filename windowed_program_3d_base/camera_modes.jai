@@ -1,3 +1,7 @@
+#scope_file
+Camera_Mode_Input :: #import "Input";
+#scope_export
+
 Saved_Camera_View :: struct {
     camera: Camera;
     mode: Camera_Mode;
@@ -7,25 +11,35 @@ Saved_Camera_View :: struct {
 }
 
 is_plane_camera_mode :: (mode: Camera_Mode) -> bool {
-    return mode == .XY || mode == .XZ || mode == .YZ;
+    return mode == .X_ORTHOGRAPHIC || mode == .MINUS_X_ORTHOGRAPHIC ||
+           mode == .Y_ORTHOGRAPHIC || mode == .MINUS_Y_ORTHOGRAPHIC ||
+           mode == .Z_ORTHOGRAPHIC || mode == .MINUS_Z_ORTHOGRAPHIC;
 }
 
 get_camera_plane :: (mode: Camera_Mode) -> Grid_Plane {
     assert(is_plane_camera_mode(mode));
-    if mode == .XY return .XY;
-    if mode == .XZ return .XZ;
-    return .YZ;
+    if mode == .X_ORTHOGRAPHIC || mode == .MINUS_X_ORTHOGRAPHIC return .YZ;
+    if mode == .Y_ORTHOGRAPHIC || mode == .MINUS_Y_ORTHOGRAPHIC return .XZ;
+    return .XY;
 }
 
-// Plane names refer to world coordinates, independently of camera.world_up.
-// Keep the configured up convention; yaw/pitch supply the exact axial pose.
 align_plane_camera :: (using wp3b: *Windowed_Program_3D_Base) {
-    assert(is_plane_camera_mode(camera_mode));
-    normal := Z3;
-    if camera_mode == .XZ normal = Y3;
-    if camera_mode == .YZ normal = X3;
-    distance := max(length(camera.position + camera.offset - camera_focus), 0.05);
-    set_camera_look_at(*camera, camera_focus + normal * distance - camera.offset, camera_focus);
+    assert(is_plane_camera_mode(camera_mode), "Expected an orthographic axis view");
+    normal: Vector3;
+    if camera_mode == {
+        case .X_ORTHOGRAPHIC;       normal = X3;
+        case .MINUS_X_ORTHOGRAPHIC; normal = -X3;
+        case .Y_ORTHOGRAPHIC;       normal = Y3;
+        case .MINUS_Y_ORTHOGRAPHIC; normal = -Y3;
+        case .Z_ORTHOGRAPHIC;       normal = Z3;
+        case .MINUS_Z_ORTHOGRAPHIC; normal = -Z3;
+    }
+    look_direction := -normal; // The selected axis points toward the viewer, so the +X view looks along -X.
+    eye := camera.position + camera.offset;
+    set_camera_look_at(*camera, camera.position, eye + look_direction);
+    // At the Z poles yaw chooses screen-up. Keep +Y up in either Z view.
+    if camera_mode == .Z_ORTHOGRAPHIC camera.yaw = -ONE_QUARTER_TURN;
+    if camera_mode == .MINUS_Z_ORTHOGRAPHIC camera.yaw = ONE_QUARTER_TURN;
     orthographic_projection_active = true;
     camera_velocity = .{};
 }
@@ -117,6 +131,40 @@ update_camera_matrices :: (using wp3b: *Windowed_Program_3D_Base, width: s32, he
         half_h := orthographic_view_height * 0.5;
         half_w := half_h * cast(float32) max(width, 1) / cast(float32) max(height, 1);
         camera_to_clip = make_world_orthographic_projection_matrix(-half_w, half_w, -half_h, half_h,
-            -1000.0, 1000.0, depth_range_01 = false);
+            -1000.0, 1000.0, depth_range = .NEGATIVE_ONE_TO_ONE);
     } else camera_to_clip = get_projection_matrix(*camera, width, height);
+}
+
+// Axis names describe the side facing the viewer, not the camera's forward.
+// Standard views are from +X/+Y/+Z; opposite views look from the negative side.
+set_axis_camera_view :: (base:*Windowed_Program_3D_Base,axis:s32,opposite:bool=false) {
+    mode: Camera_Mode;
+    if axis == {
+        case 0; mode = ifx opposite then .MINUS_X_ORTHOGRAPHIC else .X_ORTHOGRAPHIC;
+        case 1; mode = ifx opposite then .MINUS_Y_ORTHOGRAPHIC else .Y_ORTHOGRAPHIC;
+        case 2; mode = ifx opposite then .MINUS_Z_ORTHOGRAPHIC else .Z_ORTHOGRAPHIC;
+        case; assert(false, "Expected an axis from 0 to 2"); return;
+    }
+    set_camera_mode(base, mode);
+}
+
+// Explicit-direction compatibility helper: positive means looking along +Z.
+set_z_axis_camera_view :: (base:*Windowed_Program_3D_Base,positive:bool) {
+    set_axis_camera_view(base,2,positive);
+}
+
+// Shared by the actual event loop and tests. Read modifiers from the press
+// event: Shift may already have been released by the end of the frame.
+handle_camera_mode_key_event :: (base:*Windowed_Program_3D_Base,event:Camera_Mode_Input.Event)->bool {
+    if event.type!=.KEYBOARD || event.key_pressed==0 || event.repeat ||
+       event.ctrl_pressed || event.alt_pressed || event.cmd_meta_pressed return false;
+    if !base.camera_mode_shortcuts_enabled || !base.editor_input_enabled || base.camera_look_active ||
+       base.current_menu!=.NONE || base.transform_operation.type!=.NONE || base.external_editor_operation_active return false;
+    if event.key_code==xx #char "1" {restore_free_view(base);return true;}
+    axis:s32=-1;
+    if event.key_code==xx #char "2" axis=0;
+    else if event.key_code==xx #char "3" axis=1;
+    else if event.key_code==xx #char "4" axis=2;
+    if axis<0 return false;
+    set_axis_camera_view(base,axis,event.shift_pressed);return true;
 }

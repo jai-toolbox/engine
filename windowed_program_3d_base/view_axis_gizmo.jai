@@ -49,8 +49,8 @@ draw_screen_circle :: (
     pixel_positions := NewArray(segment_count + 1, Vector2,, allocator = temp);
     pixel_positions[0] = center_pixels;
     for segment: 0..segment_count - 1 {
-        angle := 2.0 * PI * cast(float32) segment / cast(float32) segment_count;
-        pixel_positions[segment + 1] = center_pixels + Vector2.{cos(angle), sin(angle)} * radius_pixels;
+        angle := FULL_TURN * cast(float32) segment / cast(float32) segment_count;
+        pixel_positions[segment + 1] = center_pixels + Vector2.{cos_turns(angle), sin_turns(angle)} * radius_pixels;
     }
 
     positions := ui_pixels_to_ndc(pixel_positions);

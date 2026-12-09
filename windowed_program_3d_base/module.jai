@@ -5,6 +5,7 @@
 #import "GL";
 #import "File_Utilities";
 
+#import "tbx/input";
 #import "tbx/configuration";
 #import "tbx/rectangle";
 #import "tbx/geometry";
@@ -21,7 +22,6 @@
 #import "tbx/engine/monitor";
 
 #load "../../movement/god_mode.jai";
-#load "../input.jai";
 #load "../looping_program.jai";
 #load "../crosshair_editor_model.jai";
 #load "../crosshair_library.jai";

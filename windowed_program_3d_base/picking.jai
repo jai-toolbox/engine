@@ -1,34 +1,34 @@
-WINDOWED_PROGRAM_3D_NO_OBJECT_ID :: 0;
+WINDOWED_PROGRAM_3D_NO_PICK_ID :: 0;
 
-Windowed_Program_3D_Editor_Permissions :: enum_flags u8 {
+#scope_file
+Outline_Shader :: #import "tbx/virtual_gpu_rendering/shaders/selection_outline";
+outline_defaults :: Outline_Shader.Selection_Outline_Uniforms.{};
+#scope_export
+DEFAULT_SELECTION_OUTLINE_DEPTH_EPSILON :: #run outline_defaults.depth_epsilon;
+
+Object_Interaction_Perms :: enum_flags u8 {
     NONE          :: 0;
     SELECTABLE    :: 1;
     TRANSFORMABLE :: 2;
     ALL           :: SELECTABLE | TRANSFORMABLE;
 }
 
-has_editor_permission :: (
-    permissions: Windowed_Program_3D_Editor_Permissions,
-    permission: Windowed_Program_3D_Editor_Permissions,
-) -> bool {
-    return cast(bool)(permissions & permission);
-}
-
-Windowed_Program_3D_Pickable_Geometry :: struct {
+Pickable_Geometry :: struct {
     indices: [..] u32;
     positions: [..] Vector3;
 }
 
-Windowed_Program_3D_Skeletal_Pickable_Geometry :: struct {
+Skeletal_Animation_Pickable_Geometry :: struct {
     indices: [..] u32;
     positions: [..] Vector3;
     bone_transform_indices: [..] [4] u32;
     bone_weights: [..] [4] float32;
 }
 
-Windowed_Program_3D_Pickable :: struct {
-    object_id: u32;
-    editor_permissions: Windowed_Program_3D_Editor_Permissions;
+Pickable :: struct {
+    pick_id: u32; // Assigned at registration and stable until this pickable is removed.
+    visible := true;
+    interaction_perms: Object_Interaction_Perms;
     mesh: Camera_Per_Object_Transform_Selection_Depth_Renderable;
     local_to_world: Matrix4 = Matrix4_Identity;
     local_bounds_min: Vector3;
@@ -45,11 +45,11 @@ Windowed_Program_3D_Pickable :: struct {
     bone_weights: [..] [4] float32;
 }
 
-Windowed_Program_3D_Picker :: struct {
-    scene_depth_framebuffer_gl_handle: GLuint;
-    selected_depth_framebuffer_gl_handle: GLuint;
-    selected_depth_texture_gl_handle: GLuint;
-    scene_depth_texture_gl_handle: GLuint;
+Picker :: struct {
+    scene_depth_framebuffer: GL_Framebuffer_Handle;
+    selected_depth_framebuffer: GL_Framebuffer_Handle;
+    selected_depth_texture: GL_Texture_Handle(.TEXTURE_2D);
+    scene_depth_texture: GL_Texture_Handle(.TEXTURE_2D);
     width: u32;
     height: u32;
     scene_depth_framebuffer_complete: bool;
@@ -57,13 +57,12 @@ Windowed_Program_3D_Picker :: struct {
 
     selected_depth_renderer: Camera_Per_Object_Transform_Selection_Depth_Renderer;
     outline_renderer: Object_Id_Selection_Outline_Renderer;
-    outline_vao_gl_handle: GLuint;
 
-    pickables: [..] Windowed_Program_3D_Pickable;
-    next_object_id: u32 = 1;
+    pickables: [..] Pickable;
+    next_pick_id: u32 = 1;
 }
 
-update_pickable_local_bounds :: (pickable: *Windowed_Program_3D_Pickable) {
+update_pickable_local_bounds :: (pickable: *Pickable) {
     positions := pickable.mesh.positions;
     if positions.count == 0 {
         pickable.local_bounds_valid = false;
@@ -85,7 +84,7 @@ update_pickable_local_bounds :: (pickable: *Windowed_Program_3D_Pickable) {
     pickable.local_bounds_valid = true;
 }
 
-resize :: (using picker: *Windowed_Program_3D_Picker, new_width: u32, new_height: u32) -> bool {
+resize :: (using picker: *Picker, new_width: u32, new_height: u32) -> bool {
     if new_width == 0 || new_height == 0 return false;
     if scene_depth_framebuffer_complete && selected_depth_framebuffer_complete &&
        width == new_width && height == new_height return true;
@@ -93,105 +92,70 @@ resize :: (using picker: *Windowed_Program_3D_Picker, new_width: u32, new_height
     width = new_width;
     height = new_height;
 
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, scene_depth_texture_gl_handle);
-    glTexImage2D(
-        GL_TEXTURE_2D,
+    gl_define_texture_2d_image(scene_depth_texture, 0, .DEPTH_COMPONENT32F, xx width, xx height, .DEPTH_COMPONENT, .FLOAT);
+    gl_define_texture_2d_image(selected_depth_texture, 0, .DEPTH_COMPONENT32F, xx width, xx height, .DEPTH_COMPONENT, .FLOAT);
+
+    gl_bind_framebuffer_to_binding_target(.FRAMEBUFFER, scene_depth_framebuffer);
+    gl_attach_2d_texture_image_to_framebuffer_bound_to_binding_target(
+        .FRAMEBUFFER,
+        .DEPTH_ATTACHMENT,
+        .TEXTURE_2D,
+        scene_depth_texture,
         0,
-        GL_DEPTH_COMPONENT32F,
-        xx width,
-        xx height,
-        0,
-        GL_DEPTH_COMPONENT,
-        GL_FLOAT,
-        null,
     );
 
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, selected_depth_texture_gl_handle);
-    glTexImage2D(
-        GL_TEXTURE_2D,
-        0,
-        GL_DEPTH_COMPONENT32F,
-        xx width,
-        xx height,
-        0,
-        GL_DEPTH_COMPONENT,
-        GL_FLOAT,
-        null,
-    );
-
-    gl_bind_framebuffer_to_binding_target(GL_FRAMEBUFFER, scene_depth_framebuffer_gl_handle);
-    glFramebufferTexture2D(
-        GL_FRAMEBUFFER,
-        GL_DEPTH_ATTACHMENT,
-        GL_TEXTURE_2D,
-        scene_depth_texture_gl_handle,
-        0,
-    );
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
-
-    scene_status := glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    scene_depth_framebuffer_complete = scene_status == GL_FRAMEBUFFER_COMPLETE;
+    scene_depth_framebuffer_complete = gl_is_bound_framebuffer_complete(.FRAMEBUFFER);
     if !scene_depth_framebuffer_complete {
+        scene_status := gl_get_status_of_framebuffer_bound_to_binding_target(.FRAMEBUFFER);
         log_error("Windowed Program 3D scene-depth framebuffer incomplete, status: 0x%", formatInt(scene_status, base = 16));
     }
 
-    gl_bind_framebuffer_to_binding_target(GL_FRAMEBUFFER, selected_depth_framebuffer_gl_handle);
-    glFramebufferTexture2D(
-        GL_FRAMEBUFFER,
-        GL_DEPTH_ATTACHMENT,
-        GL_TEXTURE_2D,
-        selected_depth_texture_gl_handle,
+    gl_bind_framebuffer_to_binding_target(.FRAMEBUFFER, selected_depth_framebuffer);
+    gl_attach_2d_texture_image_to_framebuffer_bound_to_binding_target(
+        .FRAMEBUFFER,
+        .DEPTH_ATTACHMENT,
+        .TEXTURE_2D,
+        selected_depth_texture,
         0,
     );
-    glDrawBuffer(GL_NONE);
-    glReadBuffer(GL_NONE);
 
-    status := glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    selected_depth_framebuffer_complete = status == GL_FRAMEBUFFER_COMPLETE;
+    selected_depth_framebuffer_complete = gl_is_bound_framebuffer_complete(.FRAMEBUFFER);
     if !selected_depth_framebuffer_complete {
+        status := gl_get_status_of_framebuffer_bound_to_binding_target(.FRAMEBUFFER);
         log_error("Windowed Program 3D selection-depth framebuffer incomplete, status: 0x%", formatInt(status, base = 16));
     } else {
-        glDepthMask(GL_TRUE);
-        glClear(GL_DEPTH_BUFFER_BIT);
+        gl_set_depth_writes(GL_TRUE);
+        gl_clear_depth_buffer();
     }
 
-    gl_bind_framebuffer_to_binding_target(GL_FRAMEBUFFER, 0);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, 0);
+    gl_bind_default_framebuffer(.FRAMEBUFFER);
     return scene_depth_framebuffer_complete && selected_depth_framebuffer_complete;
 }
 
 init :: (
-    using picker: *Windowed_Program_3D_Picker,
+    using picker: *Picker,
     initial_width: u32,
     initial_height: u32,
 ) -> bool {
     init(*selected_depth_renderer);
     init(*outline_renderer);
-    glGenVertexArrays(1, *outline_vao_gl_handle);
 
-    glGenFramebuffers(1, *scene_depth_framebuffer_gl_handle);
-    glGenFramebuffers(1, *selected_depth_framebuffer_gl_handle);
+    scene_depth_framebuffer = gl_create_empty_framebuffer();
+    selected_depth_framebuffer = gl_create_empty_framebuffer();
 
-    glGenTextures(1, *scene_depth_texture_gl_handle);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, scene_depth_texture_gl_handle);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-    glGenTextures(1, *selected_depth_texture_gl_handle);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, selected_depth_texture_gl_handle);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, 0);
+    scene_depth_texture = gl_create_texture(.TEXTURE_2D);
+    selected_depth_texture = gl_create_texture(.TEXTURE_2D);
+    for texture: GL_Texture_Handle(.TEXTURE_2D).[scene_depth_texture, selected_depth_texture] {
+        gl_set_texture_minification_filter(texture, .NEAREST);
+        gl_set_texture_magnification_filter(texture, .NEAREST);
+        gl_set_texture_wrap_mode(texture, .S, .CLAMP_TO_EDGE);
+        gl_set_texture_wrap_mode(texture, .T, .CLAMP_TO_EDGE);
+    }
 
     return resize(picker, initial_width, initial_height);
 }
 
-deinit :: (using picker: *Windowed_Program_3D_Picker) {
+deinit :: (using picker: *Picker) {
     for *pickable: pickables {
         deinit(*pickable.mesh, *selected_depth_renderer);
         array_free(pickable.bind_positions);
@@ -200,28 +164,27 @@ deinit :: (using picker: *Windowed_Program_3D_Picker) {
     }
     array_free(pickables);
 
-    if outline_vao_gl_handle != 0 gl_delete_vertex_array(outline_vao_gl_handle);
     deinit(*outline_renderer);
     deinit(*selected_depth_renderer);
 
-    if selected_depth_texture_gl_handle != 0 gl_delete_texture(selected_depth_texture_gl_handle);
-    if scene_depth_texture_gl_handle != 0 gl_delete_texture(scene_depth_texture_gl_handle);
-    if selected_depth_framebuffer_gl_handle != 0 gl_delete_framebuffer(selected_depth_framebuffer_gl_handle);
-    if scene_depth_framebuffer_gl_handle != 0 gl_delete_framebuffer(scene_depth_framebuffer_gl_handle);
+    if selected_depth_texture.value != 0 gl_delete_texture(selected_depth_texture);
+    if scene_depth_texture.value != 0 gl_delete_texture(scene_depth_texture);
+    if selected_depth_framebuffer != 0 gl_delete_framebuffer(selected_depth_framebuffer);
+    if scene_depth_framebuffer != 0 gl_delete_framebuffer(scene_depth_framebuffer);
     picker.* = .{};
 }
 
 add_pickable :: (
-    using picker: *Windowed_Program_3D_Picker,
-    geometry: $T/interface Windowed_Program_3D_Pickable_Geometry,
+    using picker: *Picker,
+    geometry: $T/interface Pickable_Geometry,
     local_to_world: Matrix4,
-    editor_permissions: Windowed_Program_3D_Editor_Permissions = .ALL,
+    interaction_perms: Object_Interaction_Perms = .ALL,
 ) -> u32 {
-    object_id := next_object_id;
+    pick_id := next_pick_id;
 
-    pickable: Windowed_Program_3D_Pickable;
-    pickable.object_id = object_id;
-    pickable.editor_permissions = editor_permissions;
+    pickable: Pickable;
+    pickable.pick_id = pick_id;
+    pickable.interaction_perms = interaction_perms;
     pickable.local_to_world = local_to_world;
     array_copy(*pickable.mesh.indices, geometry.indices);
     array_copy(*pickable.mesh.positions, geometry.positions);
@@ -229,39 +192,39 @@ add_pickable :: (
 
     if !buffer_object(*selected_depth_renderer, *pickable.mesh) {
         deinit(*pickable.mesh);
-        return WINDOWED_PROGRAM_3D_NO_OBJECT_ID;
+        return WINDOWED_PROGRAM_3D_NO_PICK_ID;
     }
 
     set_local_to_world_matrix(*selected_depth_renderer, pickable.mesh, local_to_world);
     array_add(*pickables, pickable);
-    next_object_id += 1;
-    return object_id;
+    next_pick_id += 1;
+    return pick_id;
 }
 
-add_skeletal_pickable :: (
-    picker: *Windowed_Program_3D_Picker,
-    geometry: $T/interface Windowed_Program_3D_Skeletal_Pickable_Geometry,
+add_skeletal_animation_pickable :: (
+    picker: *Picker,
+    geometry: $T/interface Skeletal_Animation_Pickable_Geometry,
     local_to_world: Matrix4,
-    editor_permissions: Windowed_Program_3D_Editor_Permissions = .ALL,
+    interaction_perms: Object_Interaction_Perms = .ALL,
 ) -> u32 {
-    object_id := add_pickable(picker, geometry, local_to_world, editor_permissions);
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return object_id;
+    pick_id := add_pickable(picker, geometry, local_to_world, interaction_perms);
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return pick_id;
 
     pickable := *picker.pickables[picker.pickables.count - 1];
     array_copy(*pickable.bind_positions, geometry.positions);
     array_copy(*pickable.bone_transform_indices, geometry.bone_transform_indices);
     array_copy(*pickable.bone_weights, geometry.bone_weights);
-    return object_id;
+    return pick_id;
 }
 
 remove_pickable :: (
-    using picker: *Windowed_Program_3D_Picker,
-    object_id: u32,
+    using picker: *Picker,
+    pick_id: u32,
 ) -> bool {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return false;
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return false;
 
     for *pickable, index: pickables {
-        if pickable.object_id != object_id continue;
+        if pickable.pick_id != pick_id continue;
 
         deinit(*pickable.mesh, *selected_depth_renderer);
         array_free(pickable.bind_positions);
@@ -273,8 +236,40 @@ remove_pickable :: (
     return false;
 }
 
+update_pickable_geometry :: (
+    using picker: *Picker,
+    pick_id: u32,
+    geometry: $T/interface Pickable_Geometry,
+) -> bool {
+    for *pickable: pickables {
+        if pickable.pick_id != pick_id continue;
+        allocation_changed := pickable.mesh.positions.count != geometry.positions.count;
+        if allocation_changed unbuffer_object(*selected_depth_renderer, *pickable.mesh);
+        array_copy(*pickable.mesh.indices, geometry.indices);
+        array_copy(*pickable.mesh.positions, geometry.positions);
+        update_pickable_local_bounds(pickable);
+        if allocation_changed {
+            if !buffer_object(*selected_depth_renderer, *pickable.mesh) return false;
+            set_local_to_world_matrix(
+                *selected_depth_renderer,
+                pickable.mesh,
+                pickable.local_to_world,
+            );
+        } else {
+            if !update_object_indices(
+                *selected_depth_renderer,
+                pickable.mesh.object_index,
+                pickable.mesh.indices,
+            ) return false;
+            rebuffer_object(*selected_depth_renderer, pickable.mesh);
+        }
+        return true;
+    }
+    return false;
+}
+
 update_skeletal_pickables :: (
-    using picker: *Windowed_Program_3D_Picker,
+    using picker: *Picker,
     bone_transforms: [] Matrix4,
 ) {
     for *pickable: pickables {
@@ -287,14 +282,14 @@ update_skeletal_pickables :: (
         for vertex_index: 0..vertex_count - 1 {
             bind_position := pickable.bind_positions[vertex_index];
             bind_position_4 := Vector4.{bind_position.x, bind_position.y, bind_position.z, 1.0};
-            skinned_position: Vector4;
+            skeletal_animation_position: Vector4;
             total_weight: float32;
 
             for influence_index: 0..3 {
                 bone_index := pickable.bone_transform_indices[vertex_index][influence_index];
                 weight := pickable.bone_weights[vertex_index][influence_index];
                 if bone_index >= bone_transforms.count || weight <= 0 continue;
-                skinned_position += (bone_transforms[bone_index] * bind_position_4) * weight;
+                skeletal_animation_position += (bone_transforms[bone_index] * bind_position_4) * weight;
                 total_weight += weight;
             }
 
@@ -302,9 +297,9 @@ update_skeletal_pickables :: (
                 pickable.mesh.positions[vertex_index] = bind_position;
             } else {
                 pickable.mesh.positions[vertex_index] = .{
-                    skinned_position.x,
-                    skinned_position.y,
-                    skinned_position.z,
+                    skeletal_animation_position.x,
+                    skeletal_animation_position.y,
+                    skeletal_animation_position.z,
                 };
             }
         }
@@ -314,13 +309,13 @@ update_skeletal_pickables :: (
 }
 
 set_pickable_transform :: (
-    using picker: *Windowed_Program_3D_Picker,
-    object_id: u32,
+    using picker: *Picker,
+    pick_id: u32,
     local_to_world: Matrix4,
 ) -> bool {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return false;
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return false;
     for *pickable: pickables {
-        if pickable.object_id == object_id {
+        if pickable.pick_id == pick_id {
             pickable.local_to_world = local_to_world;
             set_local_to_world_matrix(*selected_depth_renderer, pickable.mesh, local_to_world);
             return true;
@@ -330,54 +325,58 @@ set_pickable_transform :: (
 }
 
 get_pickable_transform :: (
-    using picker: *Windowed_Program_3D_Picker,
-    object_id: u32,
+    using picker: *Picker,
+    pick_id: u32,
 ) -> (local_to_world: Matrix4, found: bool) {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return Matrix4_Identity, false;
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return Matrix4_Identity, false;
     for pickable: pickables {
-        if pickable.object_id == object_id return pickable.local_to_world, true;
+        if pickable.pick_id == pick_id return pickable.local_to_world, true;
     }
     return Matrix4_Identity, false;
 }
 
-get_pickable_editor_permissions :: (
-    using picker: *Windowed_Program_3D_Picker,
-    object_id: u32,
-) -> (permissions: Windowed_Program_3D_Editor_Permissions, found: bool) {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return .NONE, false;
+get_pickable_interaction_perms :: (
+    using picker: *Picker,
+    pick_id: u32,
+) -> (interaction_perms: Object_Interaction_Perms, found: bool) {
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return .NONE, false;
     for pickable: pickables {
-        if pickable.object_id == object_id return pickable.editor_permissions, true;
+        if pickable.pick_id == pick_id return pickable.interaction_perms, true;
     }
     return .NONE, false;
 }
 
-set_pickable_editor_permissions :: (
-    using picker: *Windowed_Program_3D_Picker,
-    object_id: u32,
-    editor_permissions: Windowed_Program_3D_Editor_Permissions,
+set_pickable_interaction_perms :: (
+    using picker: *Picker,
+    pick_id: u32,
+    interaction_perms: Object_Interaction_Perms,
 ) -> bool {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return false;
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return false;
     for *pickable: pickables {
-        if pickable.object_id != object_id continue;
+        if pickable.pick_id != pick_id continue;
 
-        pickable.editor_permissions = editor_permissions;
+        pickable.interaction_perms = interaction_perms;
         return true;
     }
     return false;
 }
 
 pickable_is_transformable :: (
-    picker: *Windowed_Program_3D_Picker,
-    object_id: u32,
+    picker: *Picker,
+    pick_id: u32,
 ) -> bool {
-    permissions, found := get_pickable_editor_permissions(picker, object_id);
-    return found && has_editor_permission(permissions, .TRANSFORMABLE);
+    for pickable: picker.pickables {
+        if pickable.pick_id == pick_id {
+            return pickable.visible && has_any_flags(.TRANSFORMABLE, pickable.interaction_perms);
+        }
+    }
+    return false;
 }
 
-Windowed_Program_3D_Pick_Hit :: struct {
-    object_id: u32;
+Pick_Hit :: struct {
+    pick_id: u32;
     distance: float32;
-    editor_permissions: Windowed_Program_3D_Editor_Permissions;
+    interaction_perms: Object_Interaction_Perms;
 }
 
 ray_intersects_bounds :: (
@@ -436,61 +435,58 @@ ray_triangle_distance :: (
     return ray_distance, ray_distance >= 0;
 }
 
+Ray_Pick :: struct {
+    ray_origin, ray_direction: Vector3;
+    hits: *[..] Pick_Hit;
+}
+
+// Keep the ray direction's magnitude so distances from different object spaces compare directly.
+ray_mesh_distance :: (
+    origin: Vector3, direction: Vector3,
+    positions: [] Vector3, indices: [] u32,
+    bounds_min: Vector3, bounds_max: Vector3,
+) -> (distance: float32, hit: bool) {
+    if length_squared(direction) <= 0.0000001 return 0, false;
+    if !ray_intersects_bounds(origin, direction, bounds_min, bounds_max) return 0, false;
+
+    closest := FLOAT32_MAX;
+    for triangle: 0..indices.count / 3 - 1 {
+        a := indices[triangle * 3];
+        b := indices[triangle * 3 + 1];
+        c := indices[triangle * 3 + 2];
+        if a >= positions.count || b >= positions.count || c >= positions.count continue;
+        distance, hit := ray_triangle_distance(origin, direction, positions[a], positions[b], positions[c]);
+        if hit && distance < closest closest = distance;
+    }
+    return closest, closest < FLOAT32_MAX;
+}
+
+test_pick_surface :: (query: *Ray_Pick, pickable: *Pickable) {
+    if !pickable.local_bounds_valid return;
+    ok, world_to_local := inverse(pickable.local_to_world);
+    if !ok return;
+    distance, hit := ray_mesh_distance(
+        transform_point(world_to_local, query.ray_origin), transform_vector(world_to_local, query.ray_direction),
+        pickable.mesh.positions, pickable.mesh.indices, pickable.local_bounds_min, pickable.local_bounds_max,
+    );
+    if hit array_add(query.hits, .{pick_id=pickable.pick_id, distance=distance, interaction_perms=pickable.interaction_perms});
+}
+
 pick_all :: (
-    using picker: *Windowed_Program_3D_Picker,
+    picker: *Picker,
     ray_origin: Vector3,
     ray_direction: Vector3,
-    hits: *[..] Windowed_Program_3D_Pick_Hit,
+    hits: *[..] Pick_Hit,
 ) {
     array_resize(hits, 0);
+    query := Ray_Pick.{ray_origin, ray_direction, hits};
+    for *p: picker.pickables if p.visible test_pick_surface(*query, p);
 
-    for pickable: pickables {
-        inverse_ok, world_to_local := inverse(pickable.local_to_world);
-        if !inverse_ok || !pickable.local_bounds_valid continue;
+    sort_and_filter_selectable_hits(hits);
+}
 
-        local_origin_4 := world_to_local * Vector4.{ray_origin.x, ray_origin.y, ray_origin.z, 1};
-        local_direction_4 := world_to_local * Vector4.{ray_direction.x, ray_direction.y, ray_direction.z, 0};
-        local_origin := Vector3.{local_origin_4.x, local_origin_4.y, local_origin_4.z};
-        local_direction := Vector3.{local_direction_4.x, local_direction_4.y, local_direction_4.z};
-        if length_squared(local_direction) <= 0.0000001 continue;
-        if !ray_intersects_bounds(
-            local_origin,
-            local_direction,
-            pickable.local_bounds_min,
-            pickable.local_bounds_max,
-        ) continue;
-
-        closest_distance: float32 = FLOAT32_MAX;
-        positions := pickable.mesh.positions;
-        indices := pickable.mesh.indices;
-        triangle_count := indices.count / 3;
-        if triangle_count > 0 {
-            for triangle_index: 0..triangle_count - 1 {
-                index_a := indices[triangle_index * 3 + 0];
-                index_b := indices[triangle_index * 3 + 1];
-                index_c := indices[triangle_index * 3 + 2];
-                if index_a >= positions.count || index_b >= positions.count || index_c >= positions.count continue;
-
-                distance, hit := ray_triangle_distance(
-                    local_origin,
-                    local_direction,
-                    positions[index_a],
-                    positions[index_b],
-                    positions[index_c],
-                );
-                if hit && distance < closest_distance closest_distance = distance;
-            }
-        }
-
-        if closest_distance < FLOAT32_MAX {
-            array_add(hits, .{
-                object_id = pickable.object_id,
-                distance = closest_distance,
-                editor_permissions = pickable.editor_permissions,
-            });
-        }
-    }
-
+// A visible nonselectable surface occludes every hit behind it.
+sort_and_filter_selectable_hits :: (hits: *[..] Pick_Hit) {
     if hits.count > 1 {
         for i: 0..hits.count - 2 {
             for j: i + 1..hits.count - 1 {
@@ -501,7 +497,7 @@ pick_all :: (
 
     selectable_hit_count: s64;
     for hit: hits.* {
-        if !has_editor_permission(hit.editor_permissions, .SELECTABLE) break;
+        if !has_any_flags(.SELECTABLE, hit.interaction_perms) break;
         hits.*[selectable_hit_count] = hit;
         selectable_hit_count += 1;
     }
@@ -581,96 +577,153 @@ projected_triangle_overlaps_rectangle :: (
     return true;
 }
 
+Rectangle_Pick :: struct {
+    rectangle_min, rectangle_max: Vector2;
+    viewport_width, viewport_height: s32;
+    world_to_camera, camera_to_clip: Matrix4;
+    pick_ids: *[..] u32;
+}
+
+mesh_overlaps_pick_rectangle :: (
+    using query: *Rectangle_Pick,
+    positions: [] Vector3, indices: [] u32, local_to_world: Matrix4,
+) -> bool {
+    triangle_count := indices.count / 3;
+    for triangle_index: 0..triangle_count - 1 {
+        index_a := indices[triangle_index * 3 + 0];
+        index_b := indices[triangle_index * 3 + 1];
+        index_c := indices[triangle_index * 3 + 2];
+        if index_a >= positions.count || index_b >= positions.count || index_c >= positions.count continue;
+
+        a, depth_a, a_ok := project_to_screen(
+            positions[index_a], local_to_world, world_to_camera,
+            camera_to_clip, viewport_width, viewport_height,
+        );
+        b, depth_b, b_ok := project_to_screen(
+            positions[index_b], local_to_world, world_to_camera,
+            camera_to_clip, viewport_width, viewport_height,
+        );
+        c, depth_c, c_ok := project_to_screen(
+            positions[index_c], local_to_world, world_to_camera,
+            camera_to_clip, viewport_width, viewport_height,
+        );
+        if !a_ok || !b_ok || !c_ok continue;
+        if (depth_a < -1 && depth_b < -1 && depth_c < -1) ||
+           (depth_a > 1 && depth_b > 1 && depth_c > 1) continue;
+
+        if projected_triangle_overlaps_rectangle(
+            a, b, c, rectangle_min, rectangle_max,
+        ) return true;
+    }
+    return false;
+}
+
+test_pick_surface :: (query: *Rectangle_Pick, pickable: *Pickable) {
+    if !has_any_flags(.SELECTABLE, pickable.interaction_perms) return;
+    if mesh_overlaps_pick_rectangle(query, pickable.mesh.positions, pickable.mesh.indices, pickable.local_to_world) {
+        array_add(query.pick_ids, pickable.pick_id);
+    }
+}
+
 pick_in_screen_rectangle :: (
-    using picker: *Windowed_Program_3D_Picker,
+    picker: *Picker,
     start_mouse: Vector2,
     end_mouse: Vector2,
     viewport_width: s32,
     viewport_height: s32,
     world_to_camera: Matrix4,
     camera_to_clip: Matrix4,
-    object_ids: *[..] u32,
+    pick_ids: *[..] u32,
 ) {
-    array_resize(object_ids, 0);
+    array_resize(pick_ids, 0);
     if viewport_width <= 0 || viewport_height <= 0 return;
-
-    rectangle_min := Vector2.{min(start_mouse.x, end_mouse.x), min(start_mouse.y, end_mouse.y)};
-    rectangle_max := Vector2.{max(start_mouse.x, end_mouse.x), max(start_mouse.y, end_mouse.y)};
-
-    for pickable: pickables {
-        if !has_editor_permission(
-            pickable.editor_permissions,
-            .SELECTABLE,
-        ) continue;
-
-        positions := pickable.mesh.positions;
-        indices := pickable.mesh.indices;
-        triangle_count := indices.count / 3;
-        intersects := false;
-        for triangle_index: 0..triangle_count - 1 {
-            index_a := indices[triangle_index * 3 + 0];
-            index_b := indices[triangle_index * 3 + 1];
-            index_c := indices[triangle_index * 3 + 2];
-            if index_a >= positions.count || index_b >= positions.count || index_c >= positions.count continue;
-
-            a, depth_a, a_ok := project_to_screen(
-                positions[index_a], pickable.local_to_world, world_to_camera,
-                camera_to_clip, viewport_width, viewport_height,
-            );
-            b, depth_b, b_ok := project_to_screen(
-                positions[index_b], pickable.local_to_world, world_to_camera,
-                camera_to_clip, viewport_width, viewport_height,
-            );
-            c, depth_c, c_ok := project_to_screen(
-                positions[index_c], pickable.local_to_world, world_to_camera,
-                camera_to_clip, viewport_width, viewport_height,
-            );
-            if !a_ok || !b_ok || !c_ok continue;
-            if (depth_a < -1 && depth_b < -1 && depth_c < -1) ||
-               (depth_a > 1 && depth_b > 1 && depth_c > 1) continue;
-
-            if projected_triangle_overlaps_rectangle(
-                a, b, c, rectangle_min, rectangle_max,
-            ) {
-                intersects = true;
-                break;
-            }
-        }
-
-        if intersects array_add(object_ids, pickable.object_id);
-    }
+    query := Rectangle_Pick.{
+        rectangle_min = .{min(start_mouse.x, end_mouse.x), min(start_mouse.y, end_mouse.y)},
+        rectangle_max = .{max(start_mouse.x, end_mouse.x), max(start_mouse.y, end_mouse.y)},
+        viewport_width = viewport_width, viewport_height = viewport_height,
+        world_to_camera = world_to_camera, camera_to_clip = camera_to_clip, pick_ids = pick_ids,
+    };
+    for *p: picker.pickables if p.visible test_pick_surface(*query, p);
 }
 
-id_is_selected :: (selected_object_ids: [] u32, object_id: u32) -> bool {
-    for selected_id: selected_object_ids {
-        if selected_id == object_id return true;
+pick_id_is_selected :: (selected_pick_ids: [] u32, pick_id: u32) -> bool {
+    for selected_id: selected_pick_ids {
+        if selected_id == pick_id return true;
     }
     return false;
 }
 
+// The scene depth pass has already uploaded all pickables in this order.
+// Draw selected ranges from that same element buffer so the two passes do
+// not replace each other's index cache every frame. Adjacent selected
+// objects share a draw call, including the select-all case.
+draw_selected_object_depth_for_outline :: (
+    using picker: *Picker,
+    selected_pick_ids: [] u32,
+) -> bool {
+    gl_bind_shader_program(selected_depth_renderer.shader_program_gl_handle);
+    gl_bind_vertex_array(selected_depth_renderer.vertex_attribute_array_gl_handle);
+
+    first_index: s64;
+    range_first_index: s64;
+    range_index_count: s64;
+    has_selection := false;
+    for pickable: pickables {
+        if !pickable.visible continue;
+        if pick_id_is_selected(selected_pick_ids, pickable.pick_id) {
+            has_selection = true;
+            if range_index_count == 0 range_first_index = first_index;
+            range_index_count += pickable.mesh.indices.count;
+        } else if range_index_count > 0 {
+            gl_draw_indexed_vertices_from_bound_vertex_array(
+                .TRIANGLES,
+                cast(GLsizei) range_index_count,
+                GL_UNSIGNED_INT,
+                cast(*void) (range_first_index * size_of(u32)),
+            );
+            range_index_count = 0;
+        }
+        first_index += pickable.mesh.indices.count;
+    }
+    if range_index_count > 0 {
+        gl_draw_indexed_vertices_from_bound_vertex_array(
+            .TRIANGLES,
+            cast(GLsizei) range_index_count,
+            GL_UNSIGNED_INT,
+            cast(*void) (range_first_index * size_of(u32)),
+        );
+    }
+
+    gl_unbind_vertex_array();
+    gl_unbind_shader_program();
+    return has_selection;
+}
+
 prepare_selection_outline :: (
-    using picker: *Windowed_Program_3D_Picker,
-    selected_object_ids: [] u32,
+    using picker: *Picker,
+    selected_pick_ids: [] u32,
     world_to_camera: Matrix4,
     camera_to_clip: Matrix4,
 ) -> bool {
     if !scene_depth_framebuffer_complete || !selected_depth_framebuffer_complete ||
-       selected_object_ids.count == 0 {
+       selected_pick_ids.count == 0 {
         return false;
     }
 
-    previous_viewport: [4] GLint;
-    glGetIntegerv(GL_VIEWPORT, previous_viewport.data);
-    glViewport(0, 0, width, height);
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_TRUE);
+    changes:=gl_start_state_recording();
+    defer gl_restore_state_changes(changes);
 
-    gl_set_active_shader_program(selected_depth_renderer.shader_program_gl_handle);
-    set_world_to_camera_uniform(*selected_depth_renderer, world_to_camera);
-    set_camera_to_clip_uniform(*selected_depth_renderer, camera_to_clip);
-    gl_clear_active_shader_program();
+
+    gl_set_viewport_rectangle(0, 0, width, height);
+    gl_set_polygon_rasterization_mode(.FILL);
+    gl_disable_blending();
+    gl_discard_fragments_that_fail_depth_test();
+    gl_set_depth_writes(GL_TRUE);
+
+    gl_bind_shader_program(selected_depth_renderer.shader_program_gl_handle);
+    set_uniform(*selected_depth_renderer, selected_depth_renderer.uniform_bindings.world_to_camera, world_to_camera);
+    set_uniform(*selected_depth_renderer, selected_depth_renderer.uniform_bindings.camera_to_clip, camera_to_clip);
+    gl_unbind_shader_program();
 
     /*
     render both depth textures through the same position-only shader. This
@@ -678,79 +731,56 @@ prepare_selection_outline :: (
     the ordinary material shader's matrix evaluation cannot create false
     x-ray segments at grazing angles.
     */
-    gl_bind_framebuffer_to_binding_target(GL_DRAW_FRAMEBUFFER, scene_depth_framebuffer_gl_handle);
-    glClear(GL_DEPTH_BUFFER_BIT);
-    for pickable: pickables queue_render(*selected_depth_renderer, pickable.mesh);
-    render(*selected_depth_renderer, GL_TRIANGLES);
-
-    gl_bind_framebuffer_to_binding_target(GL_DRAW_FRAMEBUFFER, selected_depth_framebuffer_gl_handle);
-    glClear(GL_DEPTH_BUFFER_BIT);
-    selected_pickable_count: s64;
+    gl_bind_framebuffer_to_binding_target(.DRAW_FRAMEBUFFER, scene_depth_framebuffer);
+    gl_clear_depth_buffer();
     for pickable: pickables {
-        if !id_is_selected(selected_object_ids, pickable.object_id) continue;
-        queue_render(*selected_depth_renderer, pickable.mesh);
-        selected_pickable_count += 1;
+        if pickable.visible queue_render(*selected_depth_renderer, pickable.mesh);
     }
-    if selected_pickable_count == 0 {
-        gl_bind_framebuffer_to_binding_target(GL_DRAW_FRAMEBUFFER, 0);
-        glViewport(
-            previous_viewport[0],
-            previous_viewport[1],
-            cast(GLsizei) previous_viewport[2],
-            cast(GLsizei) previous_viewport[3],
-        );
-        return false;
-    }
-    render(*selected_depth_renderer, GL_TRIANGLES);
+    render(*selected_depth_renderer, .TRIANGLES);
 
-    gl_bind_framebuffer_to_binding_target(GL_DRAW_FRAMEBUFFER, 0);
-    glViewport(
-        previous_viewport[0],
-        previous_viewport[1],
-        cast(GLsizei) previous_viewport[2],
-        cast(GLsizei) previous_viewport[3],
-    );
-    return true;
+    gl_bind_framebuffer_to_binding_target(.DRAW_FRAMEBUFFER, selected_depth_framebuffer);
+    gl_clear_depth_buffer();
+    has_selection := draw_selected_object_depth_for_outline(picker, selected_pick_ids);
+
+
+    return has_selection;
 }
 
 draw_selection_outline :: (
-    using picker: *Windowed_Program_3D_Picker,
+    using picker: *Picker,
     has_selection: bool,
     color: Vector4 = .{1.0, 0.7, 0.0, 1.0},
     thickness_px: u32 = 3,
     occluded_alpha: float32 = 0.32,
-    depth_epsilon: float32 = 3.0 / 8388608.0,
+    depth_epsilon: float32 = DEFAULT_SELECTION_OUTLINE_DEPTH_EPSILON,
     viewport_origin: Vector2 = .{},
 ) {
     if !selected_depth_framebuffer_complete || !has_selection return;
 
-    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-    glDisable(GL_DEPTH_TEST);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    gl_set_active_shader_program(outline_renderer.shader_program_gl_handle);
+    changes:=gl_start_state_recording();
+    defer gl_restore_state_changes(changes);
 
-    gl_set_active_texture_unit(GL_TEXTURE0);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, selected_depth_texture_gl_handle);
-    set_selected_depth_texture_uniform(*outline_renderer, 0);
-    gl_set_active_texture_unit(GL_TEXTURE1);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, scene_depth_texture_gl_handle);
-    set_scene_depth_texture_uniform(*outline_renderer, 1);
-    set_rgba_color_uniform(*outline_renderer, color);
-    set_thickness_px_uniform(*outline_renderer, thickness_px);
-    set_occluded_alpha_uniform(*outline_renderer, occluded_alpha);
-    set_depth_epsilon_uniform(*outline_renderer, depth_epsilon);
-    set_viewport_origin_uniform(*outline_renderer, viewport_origin);
 
-    gl_bind_vertex_array(outline_vao_gl_handle);
-    glDrawArrays(GL_TRIANGLES, 0, 6);
-    gl_bind_vertex_array(0);
+    gl_set_polygon_rasterization_mode(.FILL);
+    gl_keep_fragments_that_fail_depth_test();
+    gl_enable_blending();
+    gl_set_blend_equation_factors(.SRC_ALPHA, .ONE_MINUS_SRC_ALPHA);
+    gl_bind_shader_program(outline_renderer.shader_program_gl_handle);
 
-    gl_set_active_texture_unit(GL_TEXTURE1);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, 0);
-    gl_set_active_texture_unit(GL_TEXTURE0);
-    gl_bind_texture_to_binding_target_of_active_texture_unit(GL_TEXTURE_2D, 0);
-    gl_clear_active_shader_program();
-    glDisable(GL_BLEND);
-    glEnable(GL_DEPTH_TEST);
+    selected_depth_texture_unit :: 0;
+    scene_depth_texture_unit :: 1;
+    gl_set_active_texture_unit(selected_depth_texture_unit);
+    gl_bind_texture_to_binding_target_of_active_texture_unit(.TEXTURE_2D, selected_depth_texture);
+    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.selected_depth_texture, selected_depth_texture_unit);
+    gl_set_active_texture_unit(scene_depth_texture_unit);
+    gl_bind_texture_to_binding_target_of_active_texture_unit(.TEXTURE_2D, scene_depth_texture);
+    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.scene_depth_texture, scene_depth_texture_unit);
+    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.rgba_color, color);
+    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.thickness_px, thickness_px);
+    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.occluded_alpha, occluded_alpha);
+    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.depth_epsilon, depth_epsilon);
+    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.viewport_origin, viewport_origin);
+
+    render(*outline_renderer);
+
 }

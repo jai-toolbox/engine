@@ -1,65 +1,7 @@
 #scope_file
 Window_Creation :: #import "Window_Creation";
 Input :: #import "Input";
-#if OS == .LINUX {
-    X11 :: #import "X11";
-}
 #scope_export
-
-#if OS == .LINUX {
-    libXi :: #library,system "libXi";
-
-    XIAllDevices : s32 : 0;
-    XI_RawMotion : s32 : 17;
-    XI_LASTEVENT : s32 : 32;
-
-    XIEventMask :: struct {
-        deviceid: s32;
-        mask_len: s32;
-        mask: *u8;
-    }
-
-    XIValuatorState :: struct {
-        mask_len: s32;
-        mask: *u8;
-        values: *float64;
-    }
-
-    XIRawEvent :: struct {
-        type: s32;
-        serial: u64;
-        send_event: X11.Bool;
-        display: *X11.Display;
-        extension: s32;
-        evtype: s32;
-        time: X11.Time;
-        deviceid: s32;
-        sourceid: s32;
-        detail: s32;
-        flags: s32;
-        valuators: XIValuatorState;
-        raw_values: *float64;
-    }
-
-    XIQueryVersion :: (display: *X11.Display, major_version_inout: *s32, minor_version_inout: *s32) -> X11.Status #foreign libXi;
-    XISelectEvents :: (dpy: *X11.Display, win: X11.Window, masks: *XIEventMask, num_masks: s32) -> s32 #foreign libXi;
-
-    xi_set_mask :: (mask: *u8, event_type: s32) {
-        mask[event_type >> 3] |= cast(u8)(1 << (event_type & 7));
-    }
-
-    xi_mask_is_set :: (mask: *u8, index: s32) -> bool {
-        return (mask[index >> 3] & cast(u8)(1 << (index & 7))) != 0;
-    }
-
-    xi_count_valuator_values :: (using state: XIValuatorState) -> int {
-        count := 0;
-        for i: 0..mask_len * 8 - 1 {
-            if xi_mask_is_set(mask, i) count += 1;
-        }
-        return count;
-    }
-}
 
 // note that orbit is both a camera and movement mode
 // so we just leave it as its own thing.
@@ -67,10 +9,13 @@ Input :: #import "Input";
 Camera_Mode :: enum {
     FIRST_PERSON;
     THIRD_PERSON;
-    // Orthographic world planes, viewed from the positive normal axis.
-    XY;
-    XZ;
-    YZ;
+    // Each axis names the side from which the camera looks at the scene.
+    Z_ORTHOGRAPHIC;
+    Y_ORTHOGRAPHIC;
+    X_ORTHOGRAPHIC;
+    MINUS_Z_ORTHOGRAPHIC;
+    MINUS_Y_ORTHOGRAPHIC;
+    MINUS_X_ORTHOGRAPHIC;
 }
 
 Movement_Mode :: enum {
@@ -91,6 +36,10 @@ NEGATIVE_Z_GL_ORIENTATION :: #run Orientation.{-Z3, X3, Y3};
 
 Windowed_Program_3D_Base :: struct {
     using #as wp: Windowed_Menu_Program;
+    // Application modal tools get first refusal before camera/menu shortcuts.
+    editor_key_handler: (event:Input.Event,user_data:*void)->bool;
+    editor_key_user_data:*void;
+    editor_consumed_wheel:bool;
 
     orientation := STANDARD_ORIENTATION;
 
@@ -104,6 +53,7 @@ Windowed_Program_3D_Base :: struct {
     camera_look_pointer_recenter_pending: bool;
     camera_look_was_captured: bool;
     camera_velocity: Vector3;
+    free_flight_speed_scale: float32 = 1;
     movement_mode: Movement_Mode;
     camera_path: Windowed_Program_3D_Camera_Path;
     camera_path_editor_enabled := true;
@@ -115,27 +65,27 @@ Windowed_Program_3D_Base :: struct {
     */
     escape_opens_menu := true;
     editor_input_enabled := true;
+    editor_object_selection_enabled := true;
+    editor_object_transform_enabled := true;
+    external_editor_operation_active: bool;
     editor_input_region_enabled: bool;
     editor_input_region_min: Vector2;
     editor_input_region_max: Vector2;
 
-    picker: Windowed_Program_3D_Picker;
-    selected_object_ids: [..] u32;
+    picker: Picker;
+    selected_pick_ids: [..] u32;
     /*
     the active object is the most recently selected member of
-    selected_object_ids. Keep this scalar for existing callers that need one
+    selected_pick_ids. Keep this scalar for existing callers that need one
     primary renderable.
     */
-    selected_object_id: u32;
+    selected_pick_id: u32;
     selection_changed: bool;
+    selection_outline_enabled := true;
     selection_outline_color: Vector4 = .{1.0, 0.7, 0.0, 1.0};
     selection_outline_thickness_px: u32 = 3;
     selection_outline_occluded_alpha: float32 = 0.32;
-    /*
-    three representable steps of a 24-bit depth buffer cover quantization
-    noise without leaking through meaningfully separated foreground surfaces.
-    */
-    selection_outline_depth_epsilon: float32 = 3.0 / 8388608.0;
+    selection_outline_depth_epsilon: float32 = DEFAULT_SELECTION_OUTLINE_DEPTH_EPSILON;
     selection_cycle_last_mouse: Vector2;
     selection_cycle_mouse_threshold_px: float32 = 3.0;
     selection_cycle_valid: bool;
@@ -154,6 +104,7 @@ Windowed_Program_3D_Base :: struct {
     orthographic_pan_last_mouse: Vector2;
     show_view_axis_gizmo := true;
     camera_mode_shortcuts_enabled := true;
+    camera_look_shortcut_enabled := true;
     
     // used for orbitting, plane views and panning.
     camera_focus: Vector3;
@@ -162,15 +113,24 @@ Windowed_Program_3D_Base :: struct {
     saved_free_view: Saved_Camera_View;
 
     transform_operation: Windowed_Program_3D_Transform_Operation;
+    transform_snap_mode: Windowed_Program_3D_Transform_Snap_Mode;
+    transform_snap_grid_size: float32 = 1.0;
+    transform_snap_increment: float32 = 0.25;
     editor_transform_changed: bool;
-    editor_transform_object_id: u32;
+    editor_transform_pick_id: u32;
     editor_transform_matrix: Matrix4 = Matrix4_Identity;
     editor_transform_updates: [..] Windowed_Program_3D_Editor_Transform_Update;
 
-    raw_mouse_supported := false;
-    raw_mouse_extension_opcode: s32;
-    raw_mouse_dx, raw_mouse_dy: float64;
-    raw_mouse_events: int;
+    mouse_motion: Relative_Mouse_Motion;
+
+    /*
+    Applications can request the same unbounded relative mouse input used by
+    camera look without turning camera look on. This is useful for editor
+    drags whose cursor should remain hidden while the application consumes
+    motion deltas itself.
+    */
+    relative_mouse_capture_active: bool;
+    relative_mouse_delta_x, relative_mouse_delta_y: int;
 
     // updated by per_frame_update. Applications upload these to their own shaders.
     world_to_camera: Matrix4 = Matrix4_Identity;
@@ -188,9 +148,7 @@ init :: (using wp3b: *Windowed_Program_3D_Base) {
         log_error("Windowed Program 3D selection outline is unavailable");
     }
 
-    #if OS == .LINUX {
-        init_raw_mouse_input(wp3b);
-    }
+    try_enable_raw_mouse_input();
 
     performance_graph.graph_min_ms = min_frame_time * 1000 - 1;
     performance_graph.graph_max_ms = min_frame_time * 1000 + 5;
@@ -214,116 +172,111 @@ deinit :: (using wp3b: *Windowed_Program_3D_Base) {
     array_free(camera_path.keyframes);
     array_free(transform_operation.targets);
     array_free(editor_transform_updates);
-    array_free(selected_object_ids);
+    array_free(selected_pick_ids);
     deinit(*picker);
     deinit(*grid);
     deinit(*wp);
 }
 
-get_selected_renderable_index :: (using wp3b: *Windowed_Program_3D_Base) -> s64 {
-    if selected_object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return -1;
-    return cast(s64) selected_object_id - 1;
-}
-
 selection_contains :: (
     using wp3b: *Windowed_Program_3D_Base,
-    object_id: u32,
+    pick_id: u32,
 ) -> bool {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return false;
-    for selected_id: selected_object_ids {
-        if selected_id == object_id return true;
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return false;
+    for selected_id: selected_pick_ids {
+        if selected_id == pick_id return true;
     }
     return false;
 }
 
 clear_selection :: (using wp3b: *Windowed_Program_3D_Base) {
-    if selected_object_ids.count == 0 &&
-       selected_object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return;
+    if selected_pick_ids.count == 0 &&
+       selected_pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return;
 
-    array_resize(*selected_object_ids, 0);
-    selected_object_id = WINDOWED_PROGRAM_3D_NO_OBJECT_ID;
+    array_resize(*selected_pick_ids, 0);
+    selected_pick_id = WINDOWED_PROGRAM_3D_NO_PICK_ID;
     selection_changed = true;
 }
 
 replace_selection :: (
     using wp3b: *Windowed_Program_3D_Base,
-    object_id: u32,
+    pick_id: u32,
 ) {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID {
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID {
         clear_selection(wp3b);
         return;
     }
-    if selected_object_ids.count == 1 && selected_object_ids[0] == object_id &&
-       selected_object_id == object_id return;
+    if selected_pick_ids.count == 1 && selected_pick_ids[0] == pick_id &&
+       selected_pick_id == pick_id return;
 
-    array_resize(*selected_object_ids, 0);
-    array_add(*selected_object_ids, object_id);
-    selected_object_id = object_id;
+    array_resize(*selected_pick_ids, 0);
+    array_add(*selected_pick_ids, pick_id);
+    selected_pick_id = pick_id;
     selection_changed = true;
 }
 
 add_to_selection :: (
     using wp3b: *Windowed_Program_3D_Base,
-    object_id: u32,
+    pick_id: u32,
 ) {
-    if object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID return;
-    already_selected := selection_contains(wp3b, object_id);
-    active_changed := selected_object_id != object_id;
-    if !already_selected array_add(*selected_object_ids, object_id);
-    selected_object_id = object_id;
+    if pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID return;
+    already_selected := selection_contains(wp3b, pick_id);
+    active_changed := selected_pick_id != pick_id;
+    if !already_selected array_add(*selected_pick_ids, pick_id);
+    selected_pick_id = pick_id;
     if !already_selected || active_changed selection_changed = true;
 }
 
 remove_from_selection :: (
     using wp3b: *Windowed_Program_3D_Base,
-    object_id: u32,
+    pick_id: u32,
 ) {
-    for selected_id, selected_index: selected_object_ids {
-        if selected_id != object_id continue;
-        array_ordered_remove_by_index(*selected_object_ids, selected_index);
-        if selected_object_id == object_id {
-            selected_object_id = ifx selected_object_ids.count > 0
-                then selected_object_ids[selected_object_ids.count - 1]
-                else WINDOWED_PROGRAM_3D_NO_OBJECT_ID;
+    for selected_id, selected_index: selected_pick_ids {
+        if selected_id != pick_id continue;
+        array_ordered_remove_by_index(*selected_pick_ids, selected_index);
+        if selected_pick_id == pick_id {
+            selected_pick_id = ifx selected_pick_ids.count > 0
+                then selected_pick_ids[selected_pick_ids.count - 1]
+                else WINDOWED_PROGRAM_3D_NO_PICK_ID;
         }
         selection_changed = true;
         return;
     }
 }
 
-set_editor_permissions :: (
+set_object_interaction_perms :: (
     using wp3b: *Windowed_Program_3D_Base,
-    object_id: u32,
-    editor_permissions: Windowed_Program_3D_Editor_Permissions,
+    pick_id: u32,
+    interaction_perms: Object_Interaction_Perms,
 ) -> bool {
-    _, found := get_pickable_editor_permissions(*picker, object_id);
+    _, found := get_pickable_interaction_perms(*picker, pick_id);
     if !found return false;
 
-    selectable := has_editor_permission(editor_permissions, .SELECTABLE);
-    transformable := has_editor_permission(editor_permissions, .TRANSFORMABLE);
+    selectable := has_any_flags(.SELECTABLE, interaction_perms);
+    transformable := has_any_flags(.TRANSFORMABLE, interaction_perms);
     loses_active_interaction := !selectable || !transformable;
     if loses_active_interaction &&
-       transform_operation_contains(*transform_operation, object_id) {
+       transform_operation_contains(*transform_operation, pick_id) {
         cancel_transform_operation(wp3b);
     }
 
-    if !set_pickable_editor_permissions(*picker, object_id, editor_permissions) {
+    if !set_pickable_interaction_perms(*picker, pick_id, interaction_perms) {
         return false;
     }
 
-    if !selectable && selection_contains(wp3b, object_id) {
-        remove_from_selection(wp3b, object_id);
+    if !selectable && selection_contains(wp3b, pick_id) {
+        remove_from_selection(wp3b, pick_id);
         selection_cycle_valid = false;
     }
     return true;
 }
 
-get_editor_permissions :: (
+get_object_interaction_perms :: (
     using wp3b: *Windowed_Program_3D_Base,
-    object_id: u32,
-) -> (permissions: Windowed_Program_3D_Editor_Permissions, found: bool) {
-    permissions, found := get_pickable_editor_permissions(*picker, object_id);
-    return permissions, found;
+    pick_id: u32,
+) -> (interaction_perms: Object_Interaction_Perms, found: bool) {
+    interaction_perms, found := get_pickable_interaction_perms(*picker, pick_id);
+    return interaction_perms, found;
 }
 
 get_dominant_axis :: (
@@ -412,6 +365,7 @@ update_orthographic_pan :: (
         && !camera_look_active
         && current_menu == .NONE
         && transform_operation.type == .NONE
+        && !external_editor_operation_active
         && !camera_path.playing;
     if !can_pan || !middle_mouse_pressed() {
         orthographic_pan_active = false;
@@ -463,7 +417,7 @@ select_at_mouse :: (
         camera_to_clip,
     );
 
-    hits: [..] Windowed_Program_3D_Pick_Hit;
+    hits: [..] Pick_Hit;
     defer array_free(hits);
     if ray_ok pick_all(*picker, ray_origin, ray_direction, *hits);
 
@@ -472,23 +426,23 @@ select_at_mouse :: (
         && length_squared(click_delta)
             <= selection_cycle_mouse_threshold_px * selection_cycle_mouse_threshold_px;
 
-    picked_object_id: u32 = WINDOWED_PROGRAM_3D_NO_OBJECT_ID;
+    pick_id: u32 = WINDOWED_PROGRAM_3D_NO_PICK_ID;
     if hits.count > 0 {
-        picked_object_id = hits[0].object_id;
-        if same_click_position && selected_object_id != WINDOWED_PROGRAM_3D_NO_OBJECT_ID {
+        pick_id = hits[0].pick_id;
+        if same_click_position && selected_pick_id != WINDOWED_PROGRAM_3D_NO_PICK_ID {
             for hit, hit_index: hits {
-                if hit.object_id != selected_object_id continue;
+                if hit.pick_id != selected_pick_id continue;
                 next_index := (hit_index + 1) % hits.count;
-                picked_object_id = hits[next_index].object_id;
+                pick_id = hits[next_index].pick_id;
                 break;
             }
         }
     }
 
     if additive {
-        add_to_selection(wp3b, picked_object_id);
+        add_to_selection(wp3b, pick_id);
     } else {
-        replace_selection(wp3b, picked_object_id);
+        replace_selection(wp3b, pick_id);
     }
     selection_cycle_last_mouse = mouse;
     selection_cycle_valid = true;
@@ -502,8 +456,8 @@ add_rectangle_selection :: (
     _, _, full_width, full_height :=
         Window_Creation.get_dimensions(window, right_handed_mouse_position);
     viewport_origin, _, _ := get_editor_viewport(wp3b, full_width, full_height);
-    rectangle_object_ids: [..] u32;
-    defer array_free(rectangle_object_ids);
+    rectangle_pick_ids: [..] u32;
+    defer array_free(rectangle_pick_ids);
     pick_in_screen_rectangle(
         *picker,
         selection_drag_start_mouse - viewport_origin,
@@ -512,20 +466,20 @@ add_rectangle_selection :: (
         viewport_height,
         world_to_camera,
         camera_to_clip,
-        *rectangle_object_ids,
+        *rectangle_pick_ids,
     );
-    for object_id: rectangle_object_ids {
-        if selection_contains(wp3b, object_id) continue;
-        array_add(*selected_object_ids, object_id);
+    for pick_id: rectangle_pick_ids {
+        if selection_contains(wp3b, pick_id) continue;
+        array_add(*selected_pick_ids, pick_id);
         selection_changed = true;
     }
     /*
     keep an existing active object stable; rectangle traversal order is an
     implementation detail and should not unexpectedly replace it.
     */
-    if selected_object_id == WINDOWED_PROGRAM_3D_NO_OBJECT_ID &&
-       selected_object_ids.count > 0 {
-        selected_object_id = selected_object_ids[selected_object_ids.count - 1];
+    if selected_pick_id == WINDOWED_PROGRAM_3D_NO_PICK_ID &&
+       selected_pick_ids.count > 0 {
+        selected_pick_id = selected_pick_ids[selected_pick_ids.count - 1];
         selection_changed = true;
     }
     selection_cycle_valid = false;
@@ -558,12 +512,15 @@ render_editor_overlays :: (using wp3b: *Windowed_Program_3D_Base) {
         cast(s32) ui_ctx.window_w,
         cast(s32) ui_ctx.window_h,
     );
-    selection_outline_ready := prepare_selection_outline(
-        *picker,
-        selected_object_ids,
-        world_to_camera,
-        camera_to_clip,
-    );
+    selection_outline_ready := false;
+    if selection_outline_enabled {
+        selection_outline_ready = prepare_selection_outline(
+            *picker,
+            selected_pick_ids,
+            world_to_camera,
+            camera_to_clip,
+        );
+    }
 
     if show_grid {
         render(
@@ -579,7 +536,7 @@ render_editor_overlays :: (using wp3b: *Windowed_Program_3D_Base) {
     if selection_outline_ready {
         draw_selection_outline(
             *picker,
-            selected_object_ids.count > 0,
+            selected_pick_ids.count > 0,
             selection_outline_color,
             selection_outline_thickness_px,
             selection_outline_occluded_alpha,
@@ -643,83 +600,31 @@ end_geometry_render :: (using wp3b: *Windowed_Program_3D_Base) {
     if wireframe disable_wireframe_mode();
 }
 
-#if OS == .LINUX {
-    init_raw_mouse_input :: (using wp3b: *Windowed_Program_3D_Base) {
-        display := X11.x_global_display;
-        if !display {
-            return;
-        }
-
-        opcode, event, error: s32;
-        if !X11.XQueryExtension(display, "XInputExtension", *opcode, *event, *error) {
-            return;
-        }
-
-        major := cast(s32) 2;
-        minor := cast(s32) 0;
-        if XIQueryVersion(display, *major, *minor) == X11.BadRequest {
-            return;
-        }
-
-        mask: [(XI_LASTEVENT + 7) / 8] u8;
-        xi_set_mask(mask.data, XI_RawMotion);
-
-        event_mask: XIEventMask;
-        event_mask.deviceid = XIAllDevices;
-        event_mask.mask_len = size_of(type_of(mask));
-        event_mask.mask = mask.data;
-
-        root := X11.DefaultRootWindow(display);
-        result := XISelectEvents(display, root, *event_mask, 1);
-        X11.XFlush(display);
-
-        raw_mouse_supported = result == 0;
-        raw_mouse_extension_opcode = opcode;
+// Shared key dispatch. Hosts may scale translation in first-person free flight.
+update_keyboard_camera_movement :: (using wp3b: *Windowed_Program_3D_Base, captured: bool) {
+    if !captured || movement_mode == .MANUAL return;
+    if movement_mode == .GOD {
+        input := God_Mode_Input.{
+            fast_move_pressed = key_pressed(xx #char "Q"),
+            slow_move_pressed = key_pressed(xx #char "E"),
+            forward_pressed = key_pressed(xx #char "W"),
+            backward_pressed = key_pressed(xx #char "S"),
+            right_pressed = key_pressed(xx #char "D"),
+            left_pressed = key_pressed(xx #char "A"),
+            up_pressed = key_pressed(xx #char " "),
+            down_pressed = key_pressed(Input.Key_Code.SHIFT),
+        };
+        scale := ifx camera_mode == .FIRST_PERSON && !camera_orbit_enabled && !orthographic_projection_active then free_flight_speed_scale else 1.0;
+        camera_velocity = get_new_god_mode_velocity(camera_velocity, get_forward(*camera), input, delta_time,
+            up = WORLD_UP, speed_scale = scale);
     }
-
-    read_raw_mouse_events :: (using wp3b: *Windowed_Program_3D_Base) {
-        raw_mouse_dx = 0;
-        raw_mouse_dy = 0;
-        raw_mouse_events = 0;
-
-        if !raw_mouse_supported return;
-
-        display := X11.x_global_display;
-        events_to_put_back: [..] X11.XEvent;
-        defer array_free(events_to_put_back);
-
-        while X11.XPending(display) {
-            event: X11.XEvent;
-            X11.XNextEvent(display, *event);
-
-            is_raw_mouse_event := false;
-            if event.type == X11.GenericEvent && event.xcookie.extension == raw_mouse_extension_opcode {
-                if X11.XGetEventData(display, *event.xcookie) != 0 {
-                    if event.xcookie.evtype == XI_RawMotion {
-                        raw := cast(*XIRawEvent) event.xcookie.data;
-                        value_count := xi_count_valuator_values(raw.valuators);
-                        if value_count >= 1 raw_mouse_dx += raw.raw_values[0];
-                        if value_count >= 2 raw_mouse_dy += raw.raw_values[1];
-                        raw_mouse_events += 1;
-                        is_raw_mouse_event = true;
-                    }
-                    X11.XFreeEventData(display, *event.xcookie);
-                }
-            }
-
-            if !is_raw_mouse_event {
-                array_add(*events_to_put_back, event);
-            }
-        }
-
-        for i: 0..events_to_put_back.count - 1 {
-            index := events_to_put_back.count - 1 - i;
-            X11.XPutBackEvent(display, *events_to_put_back[index]);
-        }
-    }
+    translation := camera_velocity * delta_time;
+    camera.position += translation;
+    if camera_orbit_enabled camera_focus += translation;
 }
 
 per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
+    editor_consumed_wheel=false;
     selection_changed = false;
     editor_transform_changed = false;
     array_resize(*editor_transform_updates, 0);
@@ -727,29 +632,26 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
         set_camera_look_active(wp3b, false);
         align_plane_camera(wp3b);
     }
-    linux_motion_dx := 0;
-    linux_motion_dy := 0;
-    linux_nonzero_motion_events := 0;
+    mouse_motion = .{};
+    relative_mouse_delta_x = 0;
+    relative_mouse_delta_y = 0;
 
+    // Collect captured motion before the window update drains the event queue. The input
+    // reader also handles centered cursor motion on systems without raw input.
     #if OS == .LINUX {
-        if camera_look_active && current_menu == .NONE && !is_plane_camera_mode(camera_mode) && window_has_focus {
-            read_raw_mouse_events(wp3b);
-            _, _, w, h := Window_Creation.get_dimensions(window, right_handed_mouse_position);
-
-            motion_event: X11.XEvent;
-            while X11.XCheckTypedWindowEvent(X11.x_global_display, window, X11.MotionNotify, *motion_event) {
-                event_dx := motion_event.xmotion.x - w / 2;
-                event_dy := motion_event.xmotion.y - h / 2;
-                if event_dx != 0 || event_dy != 0 {
-                    linux_motion_dx += event_dx;
-                    linux_motion_dy += event_dy;
-                    linux_nonzero_motion_events += 1;
-                }
-            }
+        if ((camera_look_active && current_menu == .NONE && !is_plane_camera_mode(camera_mode)) ||
+            relative_mouse_capture_active) && window_has_focus {
+            mouse_motion = read_relative_mouse_motion(window);
         }
     }
 
     per_frame_update(*wp);
+
+    // Use the reader's raw or fallback delta. With raw input, a quiet frame stays at zero
+    // even when recentering produced a cursor event.
+    #if OS != .LINUX mouse_motion = read_relative_mouse_motion(window);
+    relative_mouse_delta_x = cast(int) mouse_motion.dx;
+    relative_mouse_delta_y = cast(int) mouse_motion.dy;
 
     camera.sensitivity = sensitivity;
 
@@ -757,11 +659,16 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
     handle ESC to toggle in-game menu
     handle M to toggle mouse cursor without opening menu
     */
-    for Input.events_this_frame {
+    for it, event_index: Input.events_this_frame {
+        shortcut := it;
+        shortcut.key_code = number_row_shortcut_key(event_index, #char "1", #char "4");
+        if editor_key_handler && editor_key_handler(shortcut,editor_key_user_data) continue;
         if it.type == .KEYBOARD && it.key_pressed {
             if it.key_code == .ESCAPE {
                 if camera_path.playing {
                     set_camera_path_playing(wp3b, false);
+                } else if external_editor_operation_active {
+                    selection_cycle_valid = false;
                 } else if transform_operation.type != .NONE {
                     cancel_transform_operation(wp3b);
                 } else if current_menu == .CROSSHAIR_EDITOR {
@@ -774,31 +681,21 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
                 }
             }
 
-            if it.key_code == xx #char "M" && current_menu == .NONE &&
-               transform_operation.type == .NONE {
+            if camera_look_shortcut_enabled && it.key_code == xx #char "M" &&
+               current_menu == .NONE &&
+               transform_operation.type == .NONE && !external_editor_operation_active {
                 set_camera_look_active(wp3b, !camera_look_active);
             }
 
             if it.key_code == xx #char "O" && current_menu == .NONE &&
-               transform_operation.type == .NONE {
+               transform_operation.type == .NONE && !external_editor_operation_active {
                 set_orthographic(
                     wp3b,
                     !orthographic_projection_active,
                 );
             }
 
-            if camera_mode_shortcuts_enabled && !camera_look_active && current_menu == .NONE &&
-               transform_operation.type == .NONE {
-                if it.key_code == xx #char "1" {
-                    restore_free_view(wp3b);
-                } else if it.key_code == xx #char "2" {
-                    set_camera_mode(wp3b, .XY);
-                } else if it.key_code == xx #char "3" {
-                    set_camera_mode(wp3b, .XZ);
-                } else if it.key_code == xx #char "4" {
-                    set_camera_mode(wp3b, .YZ);
-                }
-            }
+            handle_camera_mode_key_event(wp3b,shortcut);
 
         }
     }
@@ -809,6 +706,8 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
         if camera_path.playing {
             set_camera_path_playing(wp3b, false);
             set_camera_look_active(wp3b, true);
+        } else if external_editor_operation_active {
+            selection_cycle_valid = false;
         } else if transform_operation.type != .NONE {
             cancel_transform_operation(wp3b);
         } else if pointer_in_editor_input(wp3b) {
@@ -831,9 +730,7 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
             keep_mouse_in_center_of_screen(*wp);
             Input.mouse_delta_x = 0;
             Input.mouse_delta_y = 0;
-            raw_mouse_dx = 0;
-            raw_mouse_dy = 0;
-            raw_mouse_events = 0;
+            mouse_motion = .{};
             _, _, recenter_width, recenter_height :=
                 Window_Creation.get_dimensions(window, right_handed_mouse_position);
             camera.last_mouse_x = recenter_width / 2;
@@ -844,16 +741,9 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
                 keep_mouse_in_center_of_screen(*wp);
                 update_angles_with_deltas(*camera, Input.mouse_delta_x, Input.mouse_delta_y);
             } else #if OS == .LINUX {
-                dx := 0;
-                dy := 0;
-
-                if raw_mouse_events > 0 {
-                    dx = cast(int) raw_mouse_dx;
-                    dy = cast(int) raw_mouse_dy;
-                } else if linux_nonzero_motion_events > 0 {
-                    dx = linux_motion_dx;
-                    dy = linux_motion_dy;
-                } else {
+                dx := cast(int) mouse_motion.dx;
+                dy := cast(int) mouse_motion.dy;
+                if !raw_mouse_input_enabled() && mouse_motion.event_count == 0 {
                     x, y, success := Window_Creation.get_mouse_pointer_position(window, right_handed_mouse_position);
                     _, _, w, h := Window_Creation.get_dimensions(window, right_handed_mouse_position);
                     if success {
@@ -876,6 +766,11 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
                 if success update_angles(*camera, x, y);
             }
         }
+    } else if relative_mouse_capture_active && window_has_focus {
+        hide_cursor(*wp);
+        #if OS == .LINUX {
+            if !raw_mouse_input_enabled() keep_mouse_in_center_of_screen(*wp);
+        }
     } else {
         show_cursor(*wp);
     }
@@ -890,30 +785,10 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
 
     if camera_orbit_enabled && want_cursor_captured update_orbit_position(wp3b);
 
-    if want_cursor_captured {
-        if movement_mode == {
-            case .GOD;
-                gmi := God_Mode_Input.{
-                    key_pressed(xx #char "E"),
-                    key_pressed(xx #char "Q"),
-                    key_pressed(xx #char "W"),
-                    key_pressed(xx #char "S"),
-                    key_pressed(xx #char "D"),
-                    key_pressed(xx #char "A"),
-                    key_pressed(xx #char " "),
-                    key_pressed(Input.Key_Code.SHIFT),
-                };
-                camera_velocity = get_new_god_mode_velocity(camera_velocity, get_forward(*camera), gmi, delta_time, up = camera.world_up);
-        }
-    }
-
-    if movement_mode != .MANUAL && want_cursor_captured {
-        translation := camera_velocity * delta_time;
-        camera.position += translation;
-        if camera_orbit_enabled camera_focus += translation;
-    }
+    update_keyboard_camera_movement(wp3b, want_cursor_captured);
 
     if (orthographic_projection_active || camera_orbit_enabled) && current_menu == .NONE &&
+       !external_editor_operation_active && transform_operation.type==.NONE && !editor_consumed_wheel &&
        pointer_in_editor_input(wp3b) {
         for Input.events_this_frame {
             if it.type != .MOUSE_WHEEL continue;
@@ -945,6 +820,7 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
     }
 
     selection_context_active := editor_input_enabled
+        && editor_object_selection_enabled
         && !camera_look_active
         && current_menu == .NONE
         && !camera_path.playing
@@ -1016,8 +892,9 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
         selection_rectangle_active = false;
     }
 
-    if !camera_look_active && !camera_path.playing &&
-       current_menu == .NONE {
+    if editor_object_transform_enabled && !external_editor_operation_active &&
+       !camera_look_active && !camera_path.playing &&
+        current_menu == .NONE {
         mouse_x, mouse_y, mouse_position_available := Window_Creation.get_mouse_pointer_position(window, true);
         if mouse_position_available {
             mouse := Vector2.{cast(float) mouse_x, cast(float) mouse_y};
@@ -1025,7 +902,7 @@ per_frame_update :: (using wp3b: *Windowed_Program_3D_Base) {
             mouse_in_editor := editor_input_contains(wp3b, mouse);
 
             if transform_operation.type == .NONE && mouse_in_editor &&
-               selected_object_id != WINDOWED_PROGRAM_3D_NO_OBJECT_ID {
+               selected_pick_id != WINDOWED_PROGRAM_3D_NO_PICK_ID {
                 if key_just_pressed(xx #char "G") {
                     begin_transform_operation(wp3b, .MOVE, viewport_mouse);
                 } else if key_just_pressed(xx #char "R") {
