@@ -1,8 +1,7 @@
-// Focused, copyable Windowed_Program_3D_Base examples.
-//
 // Import this module and choose the one rendering path your application needs.
 #import "Basic";
 #import "Math";
+#import "tbx/math";
 #import "GL";
 
 #import "tbx/engine/windowed_program_3d_base";
@@ -12,6 +11,7 @@
 #load "color.jai";
 #load "vertex_colors.jai";
 #load "blinn_phong.jai";
+#load "pbr_lighting.jai";
 #load "pbr.jai";
 #load "pbr_lightmapped.jai";
 #load "pbr_directional_shadows.jai";
