@@ -51,8 +51,8 @@ per_frame_update :: (using program: *Windowed_Program_3D_Color) {
     per_frame_update(*base_3d);
     apply_editor_transform(program, *base_3d);
     gl_bind_shader_program(renderer.shader_program_gl_handle);
-    set_uniform(*renderer, renderer.uniform_bindings.world_to_camera, world_to_camera);
-    set_uniform(*renderer, renderer.uniform_bindings.camera_to_clip, camera_to_clip);
+    set_uniform(*renderer, *renderer.uniform_bindings.world_to_camera, world_to_camera);
+    set_uniform(*renderer, *renderer.uniform_bindings.camera_to_clip, camera_to_clip);
     gl_unbind_shader_program();
 }
 

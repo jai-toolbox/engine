@@ -17,12 +17,12 @@ init :: (using program: *Windowed_Program_3D_PBR_Skeletal_Animation) {
     if !init(*renderer) return;
     upload_lighting(program);
     init(*bone_buffer);
-    bind(*bone_buffer,renderer.shader_program_gl_handle);
+    bind(*bone_buffer,*renderer);
 }
 
-// Call after changing lighting at runtime; init uploads the initial values.
+// Call after changing lighting at runtime; init stages the initial values.
 upload_lighting :: (using program: *Windowed_Program_3D_PBR_Skeletal_Animation) {
-    upload_pbr_lighting(*renderer, renderer.uniform_bindings.fragment_uniforms, lighting);
+    upload_pbr_lighting(*renderer, *renderer.uniform_bindings.fragment_uniforms, lighting);
 }
 
 deinit :: (using program: *Windowed_Program_3D_PBR_Skeletal_Animation) {
@@ -77,7 +77,7 @@ set_bone_transforms :: (
     count := min(transforms.count, WINDOWED_PROGRAM_3D_MAX_BONES);
     for i: 0..count - 1 bone_buffer.matrices[i] = transforms[i];
     sync_skeletal_pose(*bone_buffer, *picker);
-    bind(*bone_buffer,renderer.shader_program_gl_handle);
+    bind(*bone_buffer,*renderer);
 }
 
 per_frame_update :: (using program: *Windowed_Program_3D_PBR_Skeletal_Animation) {
@@ -90,13 +90,13 @@ render_scene :: (using program: *Windowed_Program_3D_PBR_Skeletal_Animation) {
     sync_skeletal_pose(*bone_buffer, *picker);
     if !begin_3d_window_render(*base_3d, clear_color) return;
     gl_bind_shader_program(renderer.shader_program_gl_handle);
-    bind(*bone_buffer,renderer.shader_program_gl_handle);
-    set_uniform(*renderer, renderer.uniform_bindings.world_to_camera, world_to_camera);
-    set_uniform(*renderer, renderer.uniform_bindings.camera_to_clip, camera_to_clip);
-    set_uniform(*renderer, renderer.uniform_bindings.fragment_uniforms.camera_position, camera.position);
-    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_bindings.fragment_uniforms.resources.textures, material_textures.packed_texture_array);
-    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_bindings.fragment_uniforms.resources.bounding_boxes, material_textures.packed_texture_bounds);
-    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, renderer.uniform_bindings.fragment_uniforms.resources.materials, material_textures.material_table);
+    bind(*bone_buffer,*renderer);
+    set_uniform(*renderer, *renderer.uniform_bindings.world_to_camera, world_to_camera);
+    set_uniform(*renderer, *renderer.uniform_bindings.camera_to_clip, camera_to_clip);
+    set_uniform(*renderer, *renderer.uniform_bindings.fragment_uniforms.camera_position, camera.position);
+    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, *renderer.uniform_bindings.fragment_uniforms.resources.textures, material_textures.packed_texture_array);
+    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, *renderer.uniform_bindings.fragment_uniforms.resources.bounding_boxes, material_textures.packed_texture_bounds);
+    bind_texture_to_unit_selected_by_sampler_uniform(*renderer, *renderer.uniform_bindings.fragment_uniforms.resources.materials, material_textures.material_table);
     gl_unbind_shader_program();
     for object: objects queue_render(*renderer, object.renderable);
     begin_geometry_render(*base_3d);

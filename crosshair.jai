@@ -273,7 +273,7 @@ render_crosshair :: (
     set_active_program(wp.absolute_position_color_alpha_renderer);
     // OBJ positions are converted to framebuffer NDC, so no additional
     // aspect-ratio correction belongs in the shader.
-    set_uniform(*wp.absolute_position_color_alpha_renderer, wp.absolute_position_color_alpha_renderer.uniform_bindings.aspect_ratio, .{1.0, 1.0});
+    set_uniform(*wp.absolute_position_color_alpha_renderer, *wp.absolute_position_color_alpha_renderer.uniform_bindings.aspect_ratio, .{1.0, 1.0});
     immediate_render(*wp.absolute_position_color_alpha_renderer, rendered);
     clear_active_program();
 

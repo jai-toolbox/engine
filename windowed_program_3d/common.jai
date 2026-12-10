@@ -283,61 +283,32 @@ directional_light_clip_matrix :: (
 
 WINDOWED_PROGRAM_3D_MAX_BONES :: 100;
 
-// One CPU pose can feed programs with different linked uniform storage.
-Bone_Program_Upload :: struct {
-    program:GL_Shader_Program_Handle;
-    share_group,generation,link_revision,pose_revision:u64;
-}
-
 Windowed_Program_3D_Bone_Buffer :: struct {
     matrices: [WINDOWED_PROGRAM_3D_MAX_BONES] Matrix4;
     synced_matrices: [WINDOWED_PROGRAM_3D_MAX_BONES] Matrix4;
     pickables_need_pose: bool;
-    pose_revision:u64;
-    program_uploads:[..]Bone_Program_Upload;
-    allocator:Allocator;
 }
 
 init :: (buffer: *Windowed_Program_3D_Bone_Buffer) {
-    buffer.allocator=context.allocator;
     for *matrix: buffer.matrices matrix.* = Matrix4_Identity;
     buffer.synced_matrices = buffer.matrices;
-    buffer.pose_revision=1;
 }
 
 deinit :: (buffer: *Windowed_Program_3D_Bone_Buffer) {
-    push_allocator(buffer.allocator);
-    array_free(buffer.program_uploads);
     buffer.* = .{};
 }
 
 refresh_skeletal_pose :: (buffer:*Windowed_Program_3D_Bone_Buffer) {
     if memcmp(buffer.matrices.data,buffer.synced_matrices.data,size_of(type_of(buffer.matrices)))==0 return;
     buffer.synced_matrices=buffer.matrices;
-    buffer.pose_revision+=1;
     buffer.pickables_need_pose=true;
 }
 
-// Prepare this program's pose once per change/link, regardless of whether its
-// backend chose default uniforms or a block. This does not own GPU storage.
-bind :: (buffer: *Windowed_Program_3D_Bone_Buffer, program:GL_Shader_Program_Handle)->bool {
+// Each renderer owns its cached pose values and storage destination. The shared
+// CPU pose still drives source picking; set_uniform copies its matrix elements.
+bind :: (buffer:*Windowed_Program_3D_Bone_Buffer,renderer:*$Renderer)->bool {
     refresh_skeletal_pose(buffer);
-    if !gl_state || !gl_state.shared_objects return false;
-    object:=gl_find_program_object_state(program);
-    if !object || !object.linked || !object.uniform_storage return false;
-    cache:Bone_Program_Upload=.{program=program,share_group=gl_state.shared_objects.identity,
-        generation=object.generation,link_revision=object.uniform_storage.link_revision,pose_revision=buffer.pose_revision};
-    existing:*Bone_Program_Upload;
-    for *uploaded:buffer.program_uploads if uploaded.program==program {
-        if uploaded.share_group==cache.share_group && uploaded.generation==cache.generation &&
-           uploaded.link_revision==cache.link_revision && uploaded.pose_revision==cache.pose_revision return true;
-        existing=uploaded;break;
-    }
-    binding:=gl_get_uniform_binding([WINDOWED_PROGRAM_3D_MAX_BONES]Matrix4,program,"bone_transforms");
-    if !gl_set_uniform_binding(program,binding,buffer.matrices) return false;
-    if existing existing.*=cache;
-    else {push_allocator(buffer.allocator);array_add(*buffer.program_uploads,cache);}
-    return true;
+    return set_uniform(renderer,*renderer.uniform_bindings.bone_transforms,buffer.matrices);
 }
 
 // set_bone_transforms and direct matrix edits both synchronize the source picker.

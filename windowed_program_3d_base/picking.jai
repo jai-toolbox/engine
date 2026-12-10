@@ -662,6 +662,7 @@ draw_selected_object_depth_for_outline :: (
     selected_pick_ids: [] u32,
 ) -> bool {
     gl_bind_shader_program(selected_depth_renderer.shader_program_gl_handle);
+    if !flush_uniforms(*selected_depth_renderer) return false;
     gl_bind_vertex_array(selected_depth_renderer.vertex_attribute_array_gl_handle);
 
     first_index: s64;
@@ -721,8 +722,8 @@ prepare_selection_outline :: (
     gl_set_depth_writes(GL_TRUE);
 
     gl_bind_shader_program(selected_depth_renderer.shader_program_gl_handle);
-    set_uniform(*selected_depth_renderer, selected_depth_renderer.uniform_bindings.world_to_camera, world_to_camera);
-    set_uniform(*selected_depth_renderer, selected_depth_renderer.uniform_bindings.camera_to_clip, camera_to_clip);
+    set_uniform(*selected_depth_renderer, *selected_depth_renderer.uniform_bindings.world_to_camera, world_to_camera);
+    set_uniform(*selected_depth_renderer, *selected_depth_renderer.uniform_bindings.camera_to_clip, camera_to_clip);
     gl_unbind_shader_program();
 
     /*
@@ -771,15 +772,15 @@ draw_selection_outline :: (
     scene_depth_texture_unit :: 1;
     gl_set_active_texture_unit(selected_depth_texture_unit);
     gl_bind_texture_to_binding_target_of_active_texture_unit(.TEXTURE_2D, selected_depth_texture);
-    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.selected_depth_texture, selected_depth_texture_unit);
+    set_uniform(*outline_renderer, *outline_renderer.uniform_bindings.selected_depth_texture, selected_depth_texture_unit);
     gl_set_active_texture_unit(scene_depth_texture_unit);
     gl_bind_texture_to_binding_target_of_active_texture_unit(.TEXTURE_2D, scene_depth_texture);
-    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.scene_depth_texture, scene_depth_texture_unit);
-    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.rgba_color, color);
-    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.thickness_px, thickness_px);
-    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.occluded_alpha, occluded_alpha);
-    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.depth_epsilon, depth_epsilon);
-    set_uniform(*outline_renderer, outline_renderer.uniform_bindings.viewport_origin, viewport_origin);
+    set_uniform(*outline_renderer, *outline_renderer.uniform_bindings.scene_depth_texture, scene_depth_texture_unit);
+    set_uniform(*outline_renderer, *outline_renderer.uniform_bindings.rgba_color, color);
+    set_uniform(*outline_renderer, *outline_renderer.uniform_bindings.thickness_px, thickness_px);
+    set_uniform(*outline_renderer, *outline_renderer.uniform_bindings.occluded_alpha, occluded_alpha);
+    set_uniform(*outline_renderer, *outline_renderer.uniform_bindings.depth_epsilon, depth_epsilon);
+    set_uniform(*outline_renderer, *outline_renderer.uniform_bindings.viewport_origin, viewport_origin);
 
     render(*outline_renderer);
 

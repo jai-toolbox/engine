@@ -105,8 +105,8 @@ per_frame_update :: (using wp2 : *Windowed_Program_2D) {
     gl_bind_shader_program(camera_per_object_transform_color_renderer.shader_program_gl_handle);
 
     world_to_camera := Matrix4_Identity;
-    set_uniform(*camera_per_object_transform_color_renderer, camera_per_object_transform_color_renderer.uniform_bindings.world_to_camera, world_to_camera);
-    set_uniform(*camera_per_object_transform_color_renderer, camera_per_object_transform_color_renderer.uniform_bindings.camera_to_clip, get_ortho_matrix(wp2, vw, vh));
+    set_uniform(*camera_per_object_transform_color_renderer, *camera_per_object_transform_color_renderer.uniform_bindings.world_to_camera, world_to_camera);
+    set_uniform(*camera_per_object_transform_color_renderer, *camera_per_object_transform_color_renderer.uniform_bindings.camera_to_clip, get_ortho_matrix(wp2, vw, vh));
 }
 
 // Computes and returns the orthographic projection matrix for the current

@@ -16,16 +16,17 @@ pbr_directional_light :: (settings: Windowed_Program_3D_PBR_Lighting) -> Lit_Sha
 
 #scope_module
 
-// Used during init and by explicit upload_lighting calls after application edits.
+// Stage values during init and explicit upload_lighting calls after application edits.
+// The generated draw flushes them; use flush_uniforms before native readback.
 // Rendering never polls lighting settings or resends this static configuration.
-upload_pbr_lighting :: (renderer: *$Renderer, uniforms: $Uniform_Bindings, settings: Windowed_Program_3D_PBR_Lighting) {
+upload_pbr_lighting :: (renderer: *$Renderer, uniforms: *$Uniform_Bindings, settings: Windowed_Program_3D_PBR_Lighting) {
     light := pbr_directional_light(settings);
-    set_uniform(renderer, uniforms.ambient_strength, settings.ambient_strength);
-    set_uniform(renderer, uniforms.lights.directional_count, 1);
-    set_uniform(renderer, uniforms.lights.point_count, 0);
-    set_uniform(renderer, uniforms.lights.spot_count, 0);
-    set_uniform(renderer, uniforms.lights.directional[0].direction, light.direction);
-    set_uniform(renderer, uniforms.lights.directional[0].color, light.color);
-    set_uniform(renderer, uniforms.lights.directional[0].intensity, light.intensity);
-    set_uniform(renderer, uniforms.lights.directional[0].enabled, light.enabled);
+    set_uniform(renderer, *uniforms.ambient_strength, settings.ambient_strength);
+    set_uniform(renderer, *uniforms.lights.directional_count, 1);
+    set_uniform(renderer, *uniforms.lights.point_count, 0);
+    set_uniform(renderer, *uniforms.lights.spot_count, 0);
+    set_uniform(renderer, *uniforms.lights.directional[0].direction, light.direction);
+    set_uniform(renderer, *uniforms.lights.directional[0].color, light.color);
+    set_uniform(renderer, *uniforms.lights.directional[0].intensity, light.intensity);
+    set_uniform(renderer, *uniforms.lights.directional[0].enabled, light.enabled);
 }
