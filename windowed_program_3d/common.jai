@@ -308,7 +308,9 @@ refresh_skeletal_pose :: (buffer:*Windowed_Program_3D_Bone_Buffer) {
 // CPU pose still drives source picking; set_uniform copies its matrix elements.
 bind :: (buffer:*Windowed_Program_3D_Bone_Buffer,renderer:*$Renderer)->bool {
     refresh_skeletal_pose(buffer);
-    return set_uniform(renderer,*renderer.uniform_bindings.bone_transforms,buffer.matrices);
+    for matrix,index:buffer.matrices
+        if !set_uniform(renderer,*renderer.uniform_bindings.bone_transforms[index],matrix) return false;
+    return true;
 }
 
 // set_bone_transforms and direct matrix edits both synchronize the source picker.
