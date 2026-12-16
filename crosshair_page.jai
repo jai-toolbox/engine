@@ -48,12 +48,12 @@ engine_crosshair_page_read_only :: (page: *Engine_Crosshair_Page) -> bool {
 
 engine_crosshair_page_disabled_button :: (label: string) {
     style := ui_ctx.style;
-    width := msdf_measure_text_pixels(ui_ctx.font, label, style.font_size) + style.padding * 2;
-    rect := ui_allocate_rect(width, style.button_height);
+    width := msdf_measure_text_pixels(ui_ctx.font, label, style.font_size_px) + style.padding_px * 2;
+    rect := ui_allocate_rect(width, style.button_height_px);
     ui_cmd_rect(rect, .{0.12, 0.14, 0.16, 1});
-    ui_cmd_rect_outline(rect, style.color_border);
-    ui_cmd_text(label, ui_text_centered_x(rect, label, style.font_size),
-                ui_text_baseline_y(rect, style.font_size), style.font_size, style.color_text_disabled);
+    ui_cmd_rect_outline(rect, style.color_border.vector);
+    ui_cmd_text(label, ui_text_centered_x(rect, label, style.font_size_px),
+                ui_text_baseline_y(rect, style.font_size_px), style.font_size_px, style.color_text_disabled.vector);
 }
 
 engine_crosshair_page_has_changes :: (page: *Engine_Crosshair_Page) -> bool {
@@ -147,7 +147,7 @@ render_engine_crosshair_page_confirmation :: (page: *Engine_Crosshair_Page, file
     rect := UI_Rect.{(ui_ctx.window_w - width) * 0.5, (ui_ctx.window_h - 215) * 0.5, width, 215};
     ui_cmd_rect(rect, .{0.08, 0.12, 0.18, 1});
     ui_cmd_rect_outline(rect, .{0.28, 0.43, 0.53, 1});
-    ui_push_layout(.{mode = .VERTICAL, cursor_x = rect.x + 20, cursor_y = rect.y + 20,
+    ui_push_layout(.{mode = .VERTICAL, next_item_x_px = rect.x + 20, next_item_y_px = rect.y + 20,
                     origin_x = rect.x + 20, origin_y = rect.y + 20,
                     max_w = rect.w - 40, max_h = rect.h - 40, visible_h = rect.h - 40});
     ui_label("Unsaved crosshair");
@@ -226,7 +226,7 @@ render_engine_crosshair_page :: (page: *Engine_Crosshair_Page, file: *Crosshair_
                 layout.grid.x, 100, 16, .{0.65, 0.75, 0.81, 1});
     engine_crosshair_editor_draw_grid(editor.*, layout);
 
-    ui_push_layout(.{mode = .VERTICAL, cursor_x = layout.panel.x + 16, cursor_y = 20,
+    ui_push_layout(.{mode = .VERTICAL, next_item_x_px = layout.panel.x + 16, next_item_y_px = 20,
                     origin_x = layout.panel.x + 16, origin_y = 20,
                     max_w = layout.panel.w - 32, max_h = 44, visible_h = 44});
     ui_begin_row();
@@ -240,7 +240,7 @@ render_engine_crosshair_page :: (page: *Engine_Crosshair_Page, file: *Crosshair_
     ui_end_row();
     ui_pop_layout();
 
-    ui_push_layout(.{mode = .VERTICAL, cursor_x = layout.panel.x, cursor_y = layout.panel.y,
+    ui_push_layout(.{mode = .VERTICAL, next_item_x_px = layout.panel.x, next_item_y_px = layout.panel.y,
                     origin_x = layout.panel.x, origin_y = layout.panel.y,
                     max_w = layout.panel.w, max_h = layout.controls_height,
                     visible_h = layout.controls_height});

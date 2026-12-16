@@ -278,9 +278,8 @@ ui_menu_button :: (label: string, normal: Vector4, hover: Vector4, active: Vecto
     style := *ctx.style;
     id := ui_get_id(label);
 
-    w := ui_available_width();
-    h := style.button_height;
-    rect := ui_allocate_rect(w, h);
+    h := style.button_height_px;
+    rect := ui_allocate_rect_full_width(h);
 
     ui_try_hot(id, rect);
     ui_try_active(id);
@@ -293,20 +292,20 @@ ui_menu_button :: (label: string, normal: Vector4, hover: Vector4, active: Vecto
     else                       bg = normal;
 
     ui_cmd_rect(rect, bg);
-    ui_cmd_rect_outline(rect, style.color_border);
+    ui_cmd_rect_outline(rect, style.color_border.vector);
 
-    text_x := ui_text_centered_x(rect, label, style.font_size);
-    text_y := ui_text_baseline_y(rect, style.font_size);
-    ui_cmd_text(label, text_x, text_y, style.font_size, style.color_text);
+    text_x := ui_text_centered_x(rect, label, style.font_size_px);
+    text_y := ui_text_baseline_y(rect, style.font_size_px);
+    ui_cmd_text(label, text_x, text_y, style.font_size_px, style.color_text.vector);
 
     return clicked;
 }
 
 // a section header in gold at a larger font size
 ui_section_header :: (label: string) {
-    ui_push_style_float(.FONT_SIZE, 22.0);
+    ui_push_style_float(.FONT_SIZE_PX, 22.0);
     ui_label_colored(label, .{1.0, 0.85, 0.2, 0.9});
-    ui_pop_style_float(.FONT_SIZE);
+    ui_pop_style_float(.FONT_SIZE_PX);
 }
 
 // horizontally centered text at a given y position
@@ -356,23 +355,23 @@ push_centered_layout :: (width: float32, y_start: float32, btn_h: float32, btn_g
 
     ui_push_layout(.{
         mode = .VERTICAL,
-        cursor_x = start_x,
-        cursor_y = y_start,
+        next_item_x_px = start_x,
+        next_item_y_px = y_start,
         origin_x = start_x,
         origin_y = y_start,
         max_w = width, max_h = 2000,
         row_height = 0, indent = 0, content_max_y = 0,
     });
 
-    ui_push_style_float(.BUTTON_HEIGHT, btn_h);
-    ui_push_style_float(.FONT_SIZE, font_size);
-    ui_push_style_float(.ITEM_SPACING, btn_gap);
+    ui_push_style_float(.BUTTON_HEIGHT_PX, btn_h);
+    ui_push_style_float(.FONT_SIZE_PX, font_size);
+    ui_push_style_float(.ITEM_SPACING_PX, btn_gap);
 }
 
 pop_centered_layout :: () {
-    ui_pop_style_float(.ITEM_SPACING);
-    ui_pop_style_float(.FONT_SIZE);
-    ui_pop_style_float(.BUTTON_HEIGHT);
+    ui_pop_style_float(.ITEM_SPACING_PX);
+    ui_pop_style_float(.FONT_SIZE_PX);
+    ui_pop_style_float(.BUTTON_HEIGHT_PX);
     ui_pop_layout();
 }
 
@@ -527,6 +526,8 @@ render_open_model_menu :: (using wp : *Windowed_Menu_Program) {
     content_y := draw_page_header("Open Model");
 
     push_centered_layout(640.0, content_y, 40.0, 10.0, 18.0);
+    // The browser fills visible space, rather than the menu's unbounded content height.
+    ui_current_layout().visible_h = max(1.0, ui_ctx.window_h - content_y - 70);
 
     if ui_file_select("Model File", *gltf_file_select, "data/models") {
         if pending_gltf_path.count free(pending_gltf_path);
@@ -537,13 +538,10 @@ render_open_model_menu :: (using wp : *Windowed_Menu_Program) {
         hide_cursor(wp);
     }
 
-    ui_spacing(20);
-
-    if ui_button_colored("Back", GREY_NORMAL, GREY_HOVER, GREY_ACTIVE) {
-        current_menu = menu_return_to;
-    }
+    if gltf_file_select.cancelled current_menu = menu_return_to;
 
     pop_centered_layout();
+    ui_file_select_create_dialog(*gltf_file_select);
 
     draw_version_footer();
 }
