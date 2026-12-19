@@ -367,6 +367,18 @@ ui_begin :: (using wp: *Windowed_Program) {
     h := cast(float32) window_height;
 
     ui_begin_frame(mouse_x, mouse_y, ui_mouse_left_down, ui_mouse_right_down, ui_scroll_y, w, h, cast(float64) delta_time);
+    // Preserve fast clicks whose press and release were both pumped this frame.
+    // Sampling only DOWN loses these clicks before immediate-mode widgets see them.
+    for event: Input.events_this_frame if event.type == .KEYBOARD {
+        if event.key_code == .MOUSE_BUTTON_LEFT {
+            if event.key_pressed ui_context.mouse.left_pressed = true;
+            else ui_context.mouse.left_released = true;
+        } else if event.key_code == .MOUSE_BUTTON_RIGHT {
+            if event.key_pressed ui_context.mouse.right_pressed = true;
+            else ui_context.mouse.right_released = true;
+        }
+    }
+
 }
 
 // end the UI frame, call this after all widget calls, before swap_buffers

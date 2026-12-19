@@ -16,7 +16,8 @@ Eventually you'll want to to do something that doesn't exist in the castle, and 
 // Window_Creation :: #import "Window_Creation";
 // Sound_Player :: #import "Sound_Player";
 // Input :: #import "Input";
-Network :: #import "tbx/network";
+Network :: #import "tbx/network/reliable_udp";
+Sockets :: #import "tbx/network/socket";
 #scope_export
 
 #import "tbx/input";
@@ -38,6 +39,9 @@ Network :: #import "tbx/network";
 #import "tbx/texture_packing";
 #import "tbx/animation";
 #import "File_Utilities";
+#import "tbx/serialize";
+#import "tbx/network/reliable_udp";
+#import "tbx/networked_interpolator";
 
 // ordering matters.
 #load "looping_program.jai";
@@ -112,54 +116,52 @@ screen_to_normalized_y :: inline (py: float32, window_h: float32) -> float32 {
 // The reason this is here is that it doesn't belong in the network or the serialization modules
 // it needs to be somwehere, so maybe making the engine be the place where we combine them is a good thing.
 
-#import "tbx/serialize";
-#import "tbx/network";
 
 // the packet is allocated on temporary storage, because packets get sent out soon.
 create_packet :: (t: $T, packet_flags : Packet_Flags) -> *Packet {
-    size_when_serialized := size_when_serialized_with_type_first(t);
-    memory : *void = temporary_alloc(size_when_serialized);
-    serialize_with_type_first(memory, t);
-    packet := packet_create(memory, size_when_serialized, packet_flags);
-    return packet;
+    serialized, bytes := serialize_with_type_first(t,, allocator = temp);
+    if !serialized return null;
+    return packet_create(bytes.data, bytes.count, packet_flags);
 }
 
 
-attempt_to_connect_to_peer :: (host: *Network.Host, ip_address : string, port : u16) -> *Network.Peer, bool {
-    peer_we_are_connecting_to : *Network.Peer;
-    connected := false;
-
-    address: Network.Address;
-    if !Network.address_set_host_ip(*address, ip_address) {
+attempt_to_connect_to_peer :: (host: *Network.Host, ip_address : string, port : u16,
+    on_unrelated_event: (event: *Network.Event, user_data: *void) = null,
+    user_data: *void = null) -> *Network.Peer, bool {
+    address: Sockets.Address;
+    if !Sockets.address_set_host_ip(*address, ip_address) {
         log_error("failed to resolve peer ip address '%'", ip_address);
         return null, false;
     }
-
     address.port = port;
+    peer := Network.host_request_connect(host, *address, 3, 5);
+    if peer == null return null, false;
 
-    peer_we_are_connecting_to = Network.host_request_connect(host, *address, 3, 5);
-
-    event: Network.Event;
-
-    // during the time we wait for the connect packet, we stop caring about all other incoming packets, this 
-    // may lead to other issues if there were other important packets during this time, but I'm assuming that's not the case.
     connection_timer := Timer.{duration_sec = 3};
     start(*connection_timer);
-    while !(time_up(*connection_timer) || connected) {
-        if Network.host_service(host, *event, 100) > 0 {
+    while !time_up(*connection_timer) {
+        event: Network.Event;
+        status := Network.host_service(host, *event, 100);
+        if status == .ERROR break;
+        if status != .SUCCESS continue;
+        if event.peer == peer {
             if event.type == .CONNECT {
-                log("just connected to server, id: %", event.peer.connect_id);
-                connected = true;
+                log("just connected to server, id: %", peer.connect_id);
+                return peer, true;
             }
+            if event.type == .DISCONNECT return peer, false;
         }
+        // The callback owns unrelated events and their RECEIVE packets. Without
+        // one, discard received packets rather than leaking their allocations.
+        if on_unrelated_event != null on_unrelated_event(*event, user_data);
+        else if event.type == .RECEIVE Network.packet_destroy(event.packet);
     }
-
-    return peer_we_are_connecting_to, connected;
+    Network.peer_disconnect_now(peer, 0);
+    return peer, false;
 }
 
 
 
-#import "tbx/networked_interpolator";
 
 mode_color_map :: (m: NPSQ_Mode) -> Vector4 {
     if m == .REGULAR_OPERATION       return .{0.30, 0.75, 0.40, 0.85};

@@ -209,7 +209,7 @@ deinit :: (using wmpb : *Windowed_Menu_Program_Base) {
 
 
 
-init_default_ui_sounds :: (wmpb : *Windowed_Menu_Program_Base) {
+init_default_ui_sounds :: (using wmpb : *Windowed_Menu_Program_Base) {
     table_add(*sound_catalog, cast(u8) Engine_Sound_Type.BUTTON_CLICK, load_sound("data/sounds/ui/button_click.wav"));
     table_add(*sound_catalog, cast(u8) Engine_Sound_Type.BUTTON_HOVER, load_sound("data/sounds/ui/button_hover.wav"));
     table_add(*sound_catalog, cast(u8) Engine_Sound_Type.SLIDER_CHANGE, load_sound("data/sounds/ui/handle_tick.wav"));
