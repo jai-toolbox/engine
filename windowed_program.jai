@@ -223,7 +223,11 @@ set_aspect_ratio_uniform :: (using wp : *Windowed_Program) {
 }
 
 per_frame_update :: (using wp: *Windowed_Program) {
-    if !GL_Window.make_window_current(window) { end_program = true; return; }
+    if !GL_Window.make_window_current(window) {
+        log_error("Cannot activate the window's OpenGL context; stopping the program.");
+        end_program = true;
+        return;
+    }
     per_frame_update(*lp);
 
     // reset per-frame UI input accumulators
@@ -234,7 +238,10 @@ per_frame_update :: (using wp: *Windowed_Program) {
 
     Input.update_window_events();
     for Input.events_this_frame {
-        if it.type == .QUIT then end_program = true;
+        if it.type == .QUIT {
+            log("Window close event received.");
+            end_program = true;
+        }
 
         // feed keyboard events to custom UI
         if it.type == .KEYBOARD {
@@ -348,7 +355,13 @@ per_frame_update :: (using wp: *Windowed_Program) {
 
     for resize: Input.get_window_resizes() if resize.window == window {
         // Read backing pixels, including a display scale change on macOS.
-        _, _, window_width, window_height = Window_Creation.get_dimensions(window, false);
+        _, _, width, height, success := Window_Creation.get_dimensions(window, false);
+        // Windows reports a zero-sized client area while minimized. Retain
+        // usable layout dimensions until the drawable is restored.
+        if success && width > 0 && height > 0 {
+            window_width = width;
+            window_height = height;
+        }
         break;
     }
 
@@ -389,10 +402,17 @@ ui_end :: (using wp: *Windowed_Program) {
 
 begin_window_render :: (using wp: *Windowed_Program) -> bool {
     ok, w, h := GL_Window.begin_window_frame(window);
-    if !ok return false;
-    window_width = w;
-    window_height = h;
-    return w > 0 && h > 0;
+    if !ok {
+        log_error("Could not prepare the window's OpenGL frame.");
+        return false;
+    }
+    // A minimized window still has a valid context. The backend applies its
+    // zero-sized viewport; a temporary lack of pixels must not signal shutdown.
+    if w > 0 && h > 0 {
+        window_width = w;
+        window_height = h;
+    }
+    return true;
 }
 
 present :: (using wp: *Windowed_Program) {
