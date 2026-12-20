@@ -114,7 +114,7 @@ init :: (using wp: *Windowed_Program) {
         }
     }
 
-    configuration.config_path = "data/cfg.ini";
+    if !configuration.config_path.count configuration.config_path = "data/cfg.ini";
     init(*configuration);
     refresh_crosshair_library(*crosshair_file, configuration.config_path);
     crosshair_monitor = measure_crosshair_monitor_scale();
