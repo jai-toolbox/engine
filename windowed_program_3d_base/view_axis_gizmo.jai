@@ -222,7 +222,7 @@ render_view_axis_gizmo :: (
         FormatFloat.{value=camera_position.y, trailing_width=2, zero_removal=.NO},
         FormatFloat.{value=camera_position.z, trailing_width=2, zero_removal=.NO},
     );
-    position_text_width := msdf_measure_text_pixels(ui_ctx.font, position_text, 11.0);
+    position_text_width := ui_measure_text_pixels(position_text, 11.0);
     // Keep labels inside the viewport when they extend beyond the gizmo.
     text_right := right_edge - 12.0;
     ui_cmd_text(
@@ -239,8 +239,7 @@ render_view_axis_gizmo :: (
         FormatFloat.{value=camera_yaw_turns, trailing_width=3, zero_removal=.NO},
         FormatFloat.{value=camera_pitch_turns, trailing_width=3, zero_removal=.NO},
     );
-    orientation_text_width := msdf_measure_text_pixels(
-        ui_ctx.font,
+    orientation_text_width := ui_measure_text_pixels(
         orientation_text,
         11.0,
     );

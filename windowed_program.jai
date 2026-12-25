@@ -51,7 +51,6 @@ Windowed_Program :: struct {
 
     // custom UI system replaces GetRect
     ui_context: UI_Context;
-    ui_font: MSDF_Font;
     ui_renderer: OpenGL_UI_Renderer;
     ui_initialized := false;
 
@@ -84,11 +83,8 @@ init :: (using wp: *Windowed_Program) {
 
     // The widget/layout core produces draw data. This program selects the
     // OpenGL renderer backend to consume it.
-    font_directory := ifx asset_exists("data/fonts/pt_serif/atlas.json") then
-                      "data/fonts/pt_serif" else "data/fonts/pt_sans";
-    ui_font = load_msdf_font_metrics(tprint("%/atlas.json", font_directory));
-    if !init(*ui_renderer, *ui_font, tprint("%/atlas.png", font_directory)) return;
-    ui_init(*ui_context, *ui_font);
+    if !init(*ui_renderer) return;
+    ui_init(*ui_context);
     attach_opengl_render_target_backend_to_ui_context(*ui_renderer);
     ui_initialized = true;
 
@@ -141,7 +137,6 @@ deinit :: (using wp: *Windowed_Program) {
     if ui_initialized {
         ui_destroy(*ui_context);
         deinit(*ui_renderer);
-        deinit(*ui_font);
     }
 
     deinit(*absolute_position_color_alpha_renderer);

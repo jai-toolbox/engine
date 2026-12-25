@@ -48,7 +48,7 @@ engine_crosshair_page_read_only :: (page: *Engine_Crosshair_Page) -> bool {
 
 engine_crosshair_page_disabled_button :: (label: string) {
     style := ui_ctx.style;
-    width := msdf_measure_text_pixels(ui_ctx.font, label, style.font_size_px) + style.padding_px * 2;
+    width := ui_measure_text_pixels(label, style.font_size_px) + style.padding_px * 2;
     rect := ui_allocate_rect(width, style.button_height_px);
     ui_cmd_rect(rect, .{0.12, 0.14, 0.16, 1});
     ui_cmd_rect_outline(rect, style.color_border.vector);

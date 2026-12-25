@@ -311,7 +311,7 @@ ui_section_header :: (label: string) {
 // horizontally centered text at a given y position
 ui_centered_text :: (text: string, y: float32, size: float32, color: Vector4) {
     ctx := ui_ctx;
-    w := msdf_measure_text_pixels(ctx.font, text, size);
+    w := ui_measure_text_pixels(text, size);
     ui_cmd_text(text, (ctx.window_w - w) * 0.5, y, size, color);
 }
 
