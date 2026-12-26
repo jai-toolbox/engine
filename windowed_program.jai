@@ -3,7 +3,7 @@ Window_Creation :: #import "Window_Creation";
 Sound_Player :: #import "Sound_Player";
 Input :: #import "Input";
 GL_Window :: #import "tbx/opengl/window_creation";
-UI_Renderer :: #import "tbx/ui/opengl_renderer";
+UI_Renderer :: #import "tbx/ui/rendering";
 
 #if OS == .WINDOWS {
     dpi_user32 :: #system_library "user32";
