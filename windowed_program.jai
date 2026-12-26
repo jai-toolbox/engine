@@ -3,6 +3,15 @@ Window_Creation :: #import "Window_Creation";
 Sound_Player :: #import "Sound_Player";
 Input :: #import "Input";
 GL_Window :: #import "tbx/opengl/window_creation";
+UI_Renderer :: #import "tbx/ui/opengl_renderer";
+
+#if OS == .WINDOWS {
+    dpi_user32 :: #system_library "user32";
+    SetProcessDpiAwarenessContext :: (dpi_context: *void) -> s32 #foreign dpi_user32;
+    GetDpiForSystem :: () -> u32 #foreign dpi_user32;
+    GetDpiForWindow :: (window: Window_Creation.Window_Type) -> u32 #foreign dpi_user32;
+    WINDOWS_BASE_DPI :: 96;
+}
 
 #if OS == .MACOS {
     Mac_AppKit :: #import "Objective_C/AppKit";
@@ -10,6 +19,34 @@ GL_Window :: #import "tbx/opengl/window_creation";
     CGAssociateMouseAndMouseCursorPosition :: (connected: u32) -> s32 #foreign Mac_CoreGraphics;
 }
 #scope_export
+
+// Call before creating the application's first window.
+enable_per_monitor_dpi_awareness :: () {
+    #if OS == .WINDOWS {
+        PER_MONITOR_AWARE_V2 :: -4;
+        SetProcessDpiAwarenessContext(cast(*void) cast(s64) PER_MONITOR_AWARE_V2);
+    }
+}
+
+initial_window_pixel_size :: (width: s32, height: s32) -> s32, s32 {
+    #if OS == .WINDOWS {
+        // Window_Creation initially places the window on the primary display.
+        dpi := cast(s64) GetDpiForSystem();
+        if dpi > 0 {
+            return xx ((width * dpi + WINDOWS_BASE_DPI / 2) / WINDOWS_BASE_DPI),
+                   xx ((height * dpi + WINDOWS_BASE_DPI / 2) / WINDOWS_BASE_DPI);
+        }
+    }
+    return width, height;
+}
+
+window_device_scale :: (window: Window_Creation.Window_Type) -> float32 {
+    #if OS == .WINDOWS {
+        dpi := GetDpiForWindow(window);
+        if dpi != 0 return cast(float32) dpi / WINDOWS_BASE_DPI;
+    }
+    return 1;
+}
 
 Engine_Sound_Type :: enum u8 {
     // ordering matches that in the ui sound types
@@ -51,7 +88,7 @@ Windowed_Program :: struct {
 
     // custom UI system replaces GetRect
     ui_context: UI_Context;
-    ui_renderer: OpenGL_UI_Renderer;
+    ui_renderer: UI_Renderer.OpenGL_UI_Renderer;
     ui_initialized := false;
 
     sound_catalog : Table(u8, Sound_Player.Sound_Data);
@@ -83,9 +120,9 @@ init :: (using wp: *Windowed_Program) {
 
     // The widget/layout core produces draw data. This program selects the
     // OpenGL renderer backend to consume it.
-    if !init(*ui_renderer) return;
+    if !UI_Renderer.init(*ui_renderer) return;
     ui_init(*ui_context);
-    attach_opengl_render_target_backend_to_ui_context(*ui_renderer);
+    UI_Renderer.attach_opengl_render_target_backend_to_ui_context(*ui_renderer);
     ui_initialized = true;
 
     set_vsync(vsync);
@@ -136,7 +173,7 @@ deinit :: (using wp: *Windowed_Program) {
 
     if ui_initialized {
         ui_destroy(*ui_context);
-        deinit(*ui_renderer);
+        UI_Renderer.deinit(*ui_renderer);
     }
 
     deinit(*absolute_position_color_alpha_renderer);
@@ -390,9 +427,9 @@ ui_begin :: (using wp: *Windowed_Program) {
 }
 
 // end the UI frame, call this after all widget calls, before swap_buffers
-ui_end :: (using wp: *Windowed_Program) {
+ui_end :: (using wp: *Windowed_Program, device_scale: float32 = 1.0) {
     ui_end_frame();
-    render_ui_draw_data_with_opengl(*ui_renderer, *ui_context);
+    UI_Renderer.render_ui_draw_data_with_opengl(*ui_renderer, *ui_context, device_scale);
 }
 
 begin_window_render :: (using wp: *Windowed_Program) -> bool {
